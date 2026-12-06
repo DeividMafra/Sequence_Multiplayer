@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: sequence-game
+    runtime: docker
+    plan: free
+    buildCommand: ""
+    startCommand: ""
+    envVars:
+      - key: PORT
+        value: "10000"

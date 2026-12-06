@@ -1,0 +1,658 @@
+import { connectRoomSocket, el } from "./common.js";
+import type { GameAction, PlayerView } from "../shared/types.js";
+import { isOneEyedJack, isTwoEyedJack, rankOf, suitOf } from "../shared/types.js";
+
+/* ---------- view types mirrored from the server ---------- */
+interface SeatPublic {
+  index: number;
+  kind: "open" | "human" | "cpu";
+  name: string;
+  connected: boolean;
+  team: number;
+  avatar: string | null;
+}
+type CpuLevel = "easy" | "normal" | "hard";
+interface RoomView {
+  pin: string;
+  status: "lobby" | "playing" | "finished";
+  seatCount: number;
+  youSeat: number;
+  isHost: boolean;
+  seats: SeatPublic[];
+  game: PlayerView | null;
+  log: string[];
+  sequenceLines: [number[][], number[][]] | null;
+  cpuLevels: { partner: CpuLevel; opponent: CpuLevel };
+}
+interface SpectatorGame {
+  seatCount: number;
+  layout: PlayerView["layout"];
+  chips: PlayerView["chips"];
+  locked: boolean[];
+  handCounts: number[];
+  drawCount: number;
+  current: number;
+  phase: "playing" | "finished";
+  winner: number | "draw" | null;
+  sequences: [number, number];
+}
+interface TableView {
+  spectator: true;
+  pin: string;
+  status: "lobby" | "playing" | "finished";
+  seatCount: number;
+  seats: SeatPublic[];
+  game: SpectatorGame | null;
+  log: string[];
+  sequenceLines: [number[][], number[][]] | null;
+  cpuLevels: { partner: CpuLevel; opponent: CpuLevel };
+}
+
+const SUIT_GLYPH: Record<string, string> = { S: "♠", H: "♥", D: "♦", C: "♣" };
+const TEAM_NAMES = ["Blue", "Red"];
+
+let session: {
+  pin: string;
+  token: string;
+  name: string;
+  viewer?: boolean;
+} | null = null;
+let socket: { send: (m: unknown) => void; close: () => void } | null = null;
+let view: RoomView | null = null;
+let spectatorView: TableView | null = null;
+let selectedCard = -1;
+let myAvatar: string | null = null;
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function avatarHtml(seat: SeatPublic, cls: string): string {
+  if (seat.avatar) {
+    return `<img class="${cls}" src="${seat.avatar}" alt="" />`;
+  }
+  return `<span class="${cls} initials team${seat.team}">${escapeHtml(initialsOf(seat.name))}</span>`;
+}
+
+function toast(msg: string): void {
+  const t = el<HTMLDivElement>("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+function showScreen(id: string): void {
+  for (const s of ["screen-home", "screen-lobby", "screen-game", "screen-viewer"]) {
+    el<HTMLDivElement>(s).style.display = s === id ? "" : "none";
+  }
+}
+
+/* ---------- session / connection ---------- */
+
+function saveSession(): void {
+  if (session) localStorage.setItem("seq-session", JSON.stringify(session));
+}
+
+function clearSession(): void {
+  session = null;
+  localStorage.removeItem("seq-session");
+}
+
+async function createRoom(): Promise<void> {
+  const name = el<HTMLInputElement>("name-input").value.trim() || "Host";
+  const resp = await fetch("/api/rooms", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, avatar: myAvatar }),
+  });
+  const data = await resp.json();
+  if (!resp.ok) return toast(data.error ?? "could not create room");
+  session = { pin: data.pin, token: data.token, name };
+  saveSession();
+  connect();
+}
+
+async function joinRoom(pin: string, token?: string): Promise<void> {
+  const name = el<HTMLInputElement>("name-input").value.trim() || "Player";
+  const resp = await fetch("/api/rooms/join", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(token ? { pin, token } : { pin, name, avatar: myAvatar }),
+  });
+  const data = await resp.json();
+  if (!resp.ok) return toast(data.error ?? "could not join room");
+  session = { pin: data.pin, token: data.token, name };
+  saveSession();
+  connect();
+}
+
+/** Join as a spectator: no seat, no hand — the broadcast table view. */
+async function joinViewer(pin: string): Promise<void> {
+  const name = el<HTMLInputElement>("name-input").value.trim() || "Viewer";
+  const resp = await fetch("/api/rooms/join", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pin, name, viewer: true }),
+  });
+  const data = await resp.json();
+  if (!resp.ok) return toast(data.error ?? "could not join as viewer");
+  session = { pin: data.pin, token: data.token, name, viewer: true };
+  saveSession();
+  connect();
+}
+
+function connect(): void {
+  if (!session) return;
+  socket?.close();
+  selectedCard = -1;
+  socket = connectRoomSocket(session.pin, session.token, {
+    onView: (v) => {
+      if ((v as TableView).spectator) spectatorView = v as TableView;
+      else view = v as RoomView;
+      render();
+    },
+    onError: (e) => toast(e),
+    onConnectionChange: (up) => {
+      el<HTMLDivElement>("conn-dot").style.background = up ? "#43a047" : "#c62828";
+    },
+  });
+}
+
+function leaveRoom(): void {
+  socket?.close();
+  socket = null;
+  view = null;
+  spectatorView = null;
+  clearSession();
+  showScreen("screen-home");
+}
+
+/* ---------- rendering ---------- */
+
+function render(): void {
+  if (session?.viewer) {
+    if (!spectatorView) return;
+    showScreen("screen-viewer");
+    renderViewer();
+    return;
+  }
+  if (!view) return;
+  if (view.status === "lobby") {
+    showScreen("screen-lobby");
+    renderLobby();
+  } else {
+    showScreen("screen-game");
+    renderGame();
+  }
+}
+
+function teamChipClass(team: number): string {
+  return team === 0 ? "chip-blue" : "chip-red";
+}
+
+function renderLobby(): void {
+  if (!view) return;
+  const v = view;
+  el<HTMLSpanElement>("lobby-pin").textContent = v.pin;
+  const joinUrl = `${location.origin}/?pin=${v.pin}`;
+  el<HTMLAnchorElement>("lobby-link").textContent = joinUrl;
+  el<HTMLAnchorElement>("lobby-link").href = joinUrl;
+
+  const seats = el<HTMLDivElement>("lobby-seats");
+  seats.innerHTML = "";
+  for (const seat of v.seats) {
+    const row = document.createElement("div");
+    row.className = "seat-row";
+    const dot = seat.kind === "cpu" ? "🤖" : seat.kind === "open" ? "·" : seat.connected ? "🟢" : "⚪";
+    const kind =
+      seat.kind === "cpu" ? "CPU" : seat.kind === "open" ? "Open seat" : seat.index === v.youSeat ? "You" : "Player";
+    row.innerHTML = `
+      ${avatarHtml(seat, "seat-avatar")}
+      <span class="seat-team ${teamChipClass(seat.team)}"></span>
+      <span class="seat-name">${escapeHtml(seat.name)}</span>
+      <span class="seat-kind">${dot} ${kind}</span>`;
+    if (v.isHost && seat.kind !== "human") {
+      const btn = document.createElement("button");
+      btn.className = "btn small";
+      btn.textContent = seat.kind === "open" ? "Fill with CPU" : "Make open";
+      btn.onclick = () =>
+        socket?.send({ type: "lobby", action: "toggleCpu", seat: seat.index });
+      row.appendChild(btn);
+    }
+    seats.appendChild(row);
+  }
+
+  const controls = el<HTMLDivElement>("lobby-host-controls");
+  controls.style.display = v.isHost ? "" : "none";
+  for (const btn of Array.from(
+    document.querySelectorAll<HTMLButtonElement>(".seatcount-btn"),
+  )) {
+    btn.classList.toggle(
+      "active",
+      Number(btn.dataset.count) === v.seatCount,
+    );
+  }
+  for (const btn of Array.from(
+    document.querySelectorAll<HTMLButtonElement>(".level-btn"),
+  )) {
+    const group = btn.dataset.group as "partner" | "opponent";
+    btn.classList.toggle("active", v.cpuLevels[group] === btn.dataset.level);
+  }
+  el<HTMLParagraphElement>("lobby-levels-ro").textContent =
+    `CPU levels — your team's CPUs: ${v.cpuLevels.partner} · opposing CPUs: ${v.cpuLevels.opponent}`;
+
+  const allReady = v.seats.every((s) => s.kind !== "open");
+  el<HTMLButtonElement>("start-btn").disabled = !allReady;
+  el<HTMLParagraphElement>("lobby-hint").textContent = v.isHost
+    ? allReady
+      ? "Everyone's in — start when you're ready."
+      : "Fill every seat with a player or a CPU to start."
+    : "Waiting for the host to start…";
+}
+
+function cardFace(card: string, mini = false): HTMLDivElement {
+  const d = document.createElement("div");
+  const red = suitOf(card) === "H" || suitOf(card) === "D";
+  d.className = `cardface${mini ? " mini" : ""}${red ? " red" : ""}`;
+  d.innerHTML = `<span class="rank">${rankOf(card)}</span><span class="suit">${SUIT_GLYPH[suitOf(card)]}</span>`;
+  return d;
+}
+
+function renderGame(): void {
+  if (!view || !view.game) return;
+  const v = view;
+  const g = view.game;
+
+  // Header strip: players + counts + turn.
+  const strip = el<HTMLDivElement>("players-strip");
+  strip.innerHTML = "";
+  v.seats.forEach((seat, i) => {
+    const p = document.createElement("div");
+    p.className = `player-pill${g.current === i && g.phase === "playing" ? " on-turn" : ""}`;
+    p.innerHTML = `${avatarHtml(seat, "pill-avatar")}<span class="seat-team ${teamChipClass(seat.team)}"></span>
+      <span class="pill-name">${escapeHtml(seat.name)}${i === v.youSeat ? " (you)" : ""}</span>
+      <span class="pill-count">🂠 ${g.handCounts[i]}</span>
+      ${seat.kind === "human" && !seat.connected ? '<span class="pill-off">offline · CPU playing</span>' : ""}`;
+    strip.appendChild(p);
+  });
+  el<HTMLDivElement>("score-line").textContent =
+    `Blue sequences: ${g.sequences[0]} · Red sequences: ${g.sequences[1]} · Draw pile: ${g.drawCount}`;
+
+  const banner = el<HTMLDivElement>("turn-banner");
+  if (g.phase === "finished") {
+    banner.textContent =
+      g.winner === "draw"
+        ? "🤝 It's a draw!"
+        : `🏆 ${TEAM_NAMES[g.winner as number]} wins!`;
+    banner.className = "turn-banner finished";
+  } else if (g.isYourTurn) {
+    banner.textContent = "⭐ Your turn!";
+    banner.className = "turn-banner yours";
+  } else {
+    banner.textContent = `${view.seats[g.current].name} is playing…`;
+    banner.className = "turn-banner";
+  }
+
+  // Board.
+  const inSequence = new Set<number>();
+  if (view.sequenceLines) {
+    for (const lines of view.sequenceLines)
+      for (const line of lines) for (const cell of line) inSequence.add(cell);
+  }
+  const myMoves = new Map<number, { kind: string; targets: number[] }>();
+  for (const m of g.moves) myMoves.set(m.cardIndex, m);
+  const selected = myMoves.get(selectedCard);
+  const targets = new Set<number>(selected?.targets ?? []);
+
+  const board = el<HTMLDivElement>("board");
+  board.innerHTML = "";
+  g.layout.forEach((cellCard, i) => {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    if (cellCard === "FREE") {
+      cell.classList.add("free");
+      cell.innerHTML = `<span class="free-star">★</span>`;
+    } else {
+      cell.appendChild(cardFace(cellCard, true));
+    }
+    if (targets.has(i)) {
+      cell.classList.add(selected?.kind === "remove" ? "target-remove" : "target");
+      cell.onclick = () => playSelected(i);
+    }
+    if (inSequence.has(i)) cell.classList.add("in-sequence");
+    const chip = g.chips[i];
+    if (chip) {
+      const c = document.createElement("div");
+      c.className = `chip ${teamChipClass(chip.team)}${g.locked[i] ? " locked" : ""}`;
+      if (g.locked[i]) c.innerHTML = "<span>★</span>";
+      cell.appendChild(c);
+    }
+    board.appendChild(cell);
+  });
+
+  // Hand.
+  const hand = el<HTMLDivElement>("hand");
+  hand.innerHTML = "";
+  g.hand.forEach((card, idx) => {
+    const wrap = document.createElement("div");
+    wrap.className = "hand-card";
+    const face = cardFace(card);
+    const isDead = g.deadCardIndices.includes(idx);
+    if (idx === selectedCard) face.classList.add("selected");
+    if (isDead) face.classList.add("dead");
+    face.onclick = () => {
+      if (!g.isYourTurn) return;
+      selectedCard = selectedCard === idx ? -1 : idx;
+      renderGame();
+    };
+    wrap.appendChild(face);
+    if (isTwoEyedJack(card)) wrap.insertAdjacentHTML("beforeend", `<div class="tag wild">WILD</div>`);
+    else if (isOneEyedJack(card)) wrap.insertAdjacentHTML("beforeend", `<div class="tag remove">REMOVE</div>`);
+    else if (isDead) wrap.insertAdjacentHTML("beforeend", `<div class="tag dead-tag">DEAD</div>`);
+    if (isDead && g.canExchange) {
+      const btn = document.createElement("button");
+      btn.className = "btn small exchange-btn";
+      btn.textContent = "⇄ Exchange";
+      btn.onclick = () => sendMove({ kind: "exchange", cardIndex: idx });
+      wrap.appendChild(btn);
+    }
+    hand.appendChild(wrap);
+  });
+
+  el<HTMLButtonElement>("pass-btn").style.display = g.canPass ? "" : "none";
+
+  // Log.
+  const log = el<HTMLDivElement>("move-log");
+  log.innerHTML = view.log
+    .slice()
+    .reverse()
+    .map((l) => `<div class="log-line">${escapeHtml(l)}</div>`)
+    .join("");
+
+  // End-of-game controls.
+  const over = el<HTMLDivElement>("game-over");
+  over.style.display = g.phase === "finished" ? "" : "none";
+  el<HTMLDivElement>("host-over-controls").style.display = view.isHost
+    ? ""
+    : "none";
+}
+
+function playSelected(cell: number): void {
+  if (!view?.game || selectedCard < 0) return;
+  const move = view.game.moves.find((m) => m.cardIndex === selectedCard);
+  if (!move) return;
+  sendMove(
+    move.kind === "place"
+      ? { kind: "place", cardIndex: selectedCard, cell }
+      : { kind: "remove", cardIndex: selectedCard, cell },
+  );
+  selectedCard = -1;
+}
+
+function sendMove(action: GameAction): void {
+  socket?.send({ type: "move", gameAction: action });
+}
+
+/* ---------- spectator (broadcast) screen ---------- */
+
+/** Panel positions around the table, per seat count: [left%, top%, translate]. */
+const PANEL_POS: Record<number, [number, number, string][]> = {
+  2: [
+    [50, 97, "-50%,-100%"],
+    [50, 3, "-50%,0%"],
+  ],
+  4: [
+    [50, 97, "-50%,-100%"],
+    [98, 50, "-100%,-50%"],
+    [50, 3, "-50%,0%"],
+    [2, 50, "0%,-50%"],
+  ],
+  6: [
+    [50, 97, "-50%,-100%"],
+    [98, 76, "-100%,-50%"],
+    [98, 24, "-100%,-50%"],
+    [50, 3, "-50%,0%"],
+    [2, 24, "0%,-50%"],
+    [2, 76, "0%,-50%"],
+  ],
+};
+
+function renderViewer(): void {
+  const tv = spectatorView;
+  if (!tv) return;
+  const g = tv.game;
+
+  const action = el<HTMLDivElement>("viewer-action");
+  const score = el<HTMLDivElement>("viewer-score");
+  if (tv.status === "lobby") {
+    action.textContent = "⏳ In the lobby — waiting for the game to start…";
+    score.textContent = `Room PIN ${tv.pin}`;
+  } else if (g) {
+    if (g.phase === "finished") {
+      action.textContent =
+        g.winner === "draw"
+          ? "🤝 Game over — a draw!"
+          : `🏆 ${TEAM_NAMES[g.winner as number]} wins!`;
+    } else {
+      const current = tv.seats[g.current];
+      action.textContent = `${current.name} is playing…`;
+    }
+    score.textContent =
+      `Blue sequences: ${g.sequences[0]} · Red sequences: ${g.sequences[1]} · Draw pile: ${g.drawCount}`;
+  }
+
+  // Seat panels around the table.
+  const wrap = el<HTMLDivElement>("table-wrap");
+  wrap.querySelectorAll(".seat-panel").forEach((n) => n.remove());
+  const positions = PANEL_POS[tv.seatCount] ?? PANEL_POS[4];
+  tv.seats.forEach((seat, i) => {
+    const [left, top, tx] = positions[i % positions.length];
+    const panel = document.createElement("div");
+    panel.className = `seat-panel${g && g.phase === "playing" && g.current === i ? " on-turn" : ""}`;
+    panel.style.left = `${left}%`;
+    panel.style.top = `${top}%`;
+    panel.style.transform = `translate(${tx})`;
+    panel.innerHTML = `
+      ${avatarHtml(seat, "panel-avatar")}
+      <div class="panel-meta">
+        <div class="panel-name">${escapeHtml(seat.name)}</div>
+        <div class="panel-sub"><span class="seat-team ${teamChipClass(seat.team)}"></span>
+        ${TEAM_NAMES[seat.team]} · 🂠 ${g ? g.handCounts[i] : 0}${seat.kind === "cpu" ? " · CPU" : ""}</div>
+      </div>`;
+    wrap.appendChild(panel);
+  });
+
+  // Board (public rendering only — no targets, no interaction).
+  const board = el<HTMLDivElement>("viewer-board");
+  board.innerHTML = "";
+  if (g) {
+    const inSequence = new Set<number>();
+    if (tv.sequenceLines) {
+      for (const lines of tv.sequenceLines)
+        for (const line of lines) for (const cell of line) inSequence.add(cell);
+    }
+    g.layout.forEach((cellCard, i) => {
+      const cell = document.createElement("div");
+      cell.className = "cell";
+      if (cellCard === "FREE") {
+        cell.classList.add("free");
+        cell.innerHTML = `<span class="free-star">★</span>`;
+      } else {
+        cell.appendChild(cardFace(cellCard, true));
+      }
+      if (inSequence.has(i)) cell.classList.add("in-sequence");
+      const chip = g.chips[i];
+      if (chip) {
+        const c = document.createElement("div");
+        c.className = `chip ${teamChipClass(chip.team)}${g.locked[i] ? " locked" : ""}`;
+        if (g.locked[i]) c.innerHTML = "<span>★</span>";
+        cell.appendChild(c);
+      }
+      board.appendChild(cell);
+    });
+  }
+
+  const lastLine = el<HTMLDivElement>("viewer-last");
+  lastLine.textContent = tv.log.length ? tv.log[tv.log.length - 1] : "";
+  const log = el<HTMLDivElement>("viewer-log");
+  log.innerHTML = tv.log
+    .slice(-5)
+    .reverse()
+    .map((l) => `<div class="log-line">${escapeHtml(l)}</div>`)
+    .join("");
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (ch) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!,
+  );
+}
+
+/* ---------- wiring ---------- */
+
+/** Downscale a picked photo to a <=128x128 JPEG data URL (server-capped). */
+function downscaleAvatar(file: File): void {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const size = 128;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const scale = Math.max(size / img.width, size / img.height);
+    const w = img.width * scale;
+    const h = img.height * scale;
+    ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+    URL.revokeObjectURL(url);
+    myAvatar = canvas.toDataURL("image/jpeg", 0.85);
+    localStorage.setItem("seq-avatar", myAvatar);
+    renderAvatarPreview();
+    if (socket && session && !session.viewer) {
+      socket.send({ type: "profile", avatar: myAvatar });
+    }
+  };
+  img.src = url;
+}
+
+function renderAvatarPreview(): void {
+  const prev = el<HTMLDivElement>("avatar-preview");
+  if (myAvatar) {
+    prev.innerHTML = `<img src="${myAvatar}" alt="" />`;
+  } else {
+    prev.textContent = "?";
+  }
+}
+
+function init(): void {
+  try {
+    myAvatar = localStorage.getItem("seq-avatar");
+  } catch {
+    myAvatar = null;
+  }
+  renderAvatarPreview();
+  el<HTMLInputElement>("avatar-input").onchange = (ev) => {
+    const file = (ev.target as HTMLInputElement).files?.[0];
+    if (file) downscaleAvatar(file);
+  };
+  el<HTMLButtonElement>("create-btn").onclick = () => void createRoom();
+  el<HTMLButtonElement>("join-btn").onclick = () => {
+    const pin = el<HTMLInputElement>("pin-input").value.trim();
+    if (/^\d{6}$/.test(pin)) void joinRoom(pin);
+    else toast("Enter the 6-digit PIN");
+  };
+  el<HTMLButtonElement>("watch-btn").onclick = () => {
+    const pin = el<HTMLInputElement>("pin-input").value.trim();
+    if (/^\d{6}$/.test(pin)) void joinViewer(pin);
+    else toast("Enter the 6-digit PIN");
+  };
+  el<HTMLButtonElement>("leave-btn").onclick = leaveRoom;
+  el<HTMLButtonElement>("leave-btn-2").onclick = leaveRoom;
+  el<HTMLButtonElement>("leave-btn-3").onclick = leaveRoom;
+  for (const btn of Array.from(
+    document.querySelectorAll<HTMLButtonElement>(".level-btn"),
+  )) {
+    btn.onclick = () => {
+      if (!view) return;
+      const group = btn.dataset.group as "partner" | "opponent";
+      const next = { ...view.cpuLevels, [group]: btn.dataset.level };
+      socket?.send({
+        type: "lobby",
+        action: "setCpuLevels",
+        partner: next.partner,
+        opponent: next.opponent,
+      });
+    };
+  }
+  for (const btn of Array.from(
+    document.querySelectorAll<HTMLButtonElement>(".seatcount-btn"),
+  )) {
+    btn.onclick = () =>
+      socket?.send({
+        type: "lobby",
+        action: "setSeatCount",
+        seatCount: Number(btn.dataset.count),
+      });
+  }
+  el<HTMLButtonElement>("start-btn").onclick = () =>
+    socket?.send({ type: "lobby", action: "start" });
+  el<HTMLButtonElement>("rematch-btn").onclick = () =>
+    socket?.send({ type: "lobby", action: "rematch" });
+  el<HTMLButtonElement>("tolobby-btn").onclick = () =>
+    socket?.send({ type: "lobby", action: "toLobby" });
+  el<HTMLButtonElement>("pass-btn").onclick = () =>
+    sendMove({ kind: "pass" });
+
+  // QR for the lobby join link.
+  const qrImg = el<HTMLImageElement>("lobby-qr");
+  const params = new URLSearchParams(location.search);
+  const pinFromUrl = params.get("pin");
+  if (pinFromUrl) el<HTMLInputElement>("pin-input").value = pinFromUrl;
+
+  const showQr = async (pin: string) => {
+    const url = `${location.origin}/?pin=${pin}`;
+    const resp = await fetch("/api/qr", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    if (resp.ok) {
+      const svg = await resp.text();
+      qrImg.src = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+      qrImg.style.display = "";
+    }
+  };
+  // Refresh the QR whenever the lobby renders with a PIN.
+  setInterval(() => {
+    if (view && view.status === "lobby" && qrImg.dataset.pin !== view.pin) {
+      qrImg.dataset.pin = view.pin;
+      void showQr(view.pin);
+    }
+  }, 800);
+
+  // Resume a previous session if we have a token.
+  try {
+    const saved = localStorage.getItem("seq-session");
+    if (saved) {
+      const parsed = JSON.parse(saved) as { pin: string; token: string; name: string };
+      session = parsed;
+      void (async () => {
+        const resp = await fetch("/api/rooms/join", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin: parsed.pin, token: parsed.token }),
+        });
+        if (resp.ok) connect();
+        else clearSession();
+      })();
+    }
+  } catch {
+    /* fresh start */
+  }
+}
+
+document.addEventListener("DOMContentLoaded", init);

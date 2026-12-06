@@ -1,0 +1,138 @@
+# Sequence — multiplayer board game app
+
+The Jax **Sequence** card-and-chip board game as a web app: PIN rooms,
+every player on their own phone, a server that owns the game state, CPU
+seats with adjustable difficulty, and a broadcast-style Viewer screen
+for a TV or tablet across the room.
+
+## Run locally
+
+```bash
+npm install
+npm run build
+npm start            # http://localhost:3000  (PORT env to change)
+```
+
+For development you can also run `npm start` after a build; the server
+serves the built client from `dist/public`.
+
+## Deploy
+
+The app is a single Node 20 service (Express + WebSocket) with in-memory
+rooms — any host that runs a persistent Node process works. A
+`Dockerfile` and a `render.yaml` are included.
+
+- **Render**: New → Blueprint, point it at this repo (uses `render.yaml`),
+  or New → Web Service with the Docker runtime.
+- **Railway**: New Project → Deploy from repo; it picks up the
+  `Dockerfile`. Set no special variables — `PORT` is provided.
+- **Fly.io**: `fly launch` (Dockerfile detected), then `fly deploy`.
+
+Notes: rooms live in server memory, so use ONE instance (no horizontal
+scaling) and expect rooms to reset on redeploy/restart. The game needs
+no database and no environment secrets.
+
+## How to play
+
+1. One player taps **Create a room** and shares the 6-digit PIN (the
+   lobby also shows a QR code for the join link).
+2. Everyone else enters the PIN and their name to claim a seat. Before
+   joining, a player may optionally add an **avatar photo** (camera or
+   upload; it is downsized on the phone to a small square before it is
+   sent — it is public at the table, like your face would be).
+3. The host picks the table size (2 / 4 / 6 seats), can fill any
+   unclaimed seat with a CPU, sets the CPU difficulty (below), and
+   starts when every seat is a joined human or a CPU.
+4. On your turn: tap one of your cards, then tap a highlighted space.
+   - A normal card places your team's chip on a matching empty space.
+   - **Two-eyed Jacks (J♣ J♦) are wild** — place on any empty space.
+   - **One-eyed Jacks (J♥ J♠) remove** one opponent chip — never a chip
+     locked in a completed sequence (those show a gold ring and a ★).
+   - A **dead card** (both of its board spaces already covered) is
+     marked DEAD in your hand; on your turn, before playing, you may
+     exchange one dead card for a fresh draw (once per turn).
+   - You draw back up automatically after playing.
+5. First side to complete **two sequences** (five chips in a row —
+   across, down, or diagonal; the four corner spaces are free and count
+   for both teams) wins. If the deck runs out and everyone passes in
+   turn, the side with more sequences wins; equal is a draw.
+
+If your phone disconnects mid-game, a CPU plays your seat until you
+rejoin with the same device (your seat is restored automatically).
+
+### Modes
+
+- **Solo**: create a 4-seat room, keep one seat for yourself, CPU-fill
+  the other three — you + a CPU partner vs two CPUs.
+- **2v2 / 3v3 humans**: 4 or 6 seats; friends join by PIN; any seat left
+  open can be CPU-filled by the host.
+- **1v1 vs CPU**: 2 seats, CPU-fill the other seat.
+
+Seats alternate teams around the table (Blue, Red, Blue, …), so partners
+sit opposite each other. Blue moves first.
+
+### CPU difficulty (host sets it in the lobby)
+
+Two settings, locked once the game starts:
+
+- **CPU partner level** — the CPUs on the **host's team**.
+- **CPU opponent level** — the CPUs on the **opposing team**.
+
+In solo mode that is exactly: *partner level = your CPU partner,
+opponent level = the two opposing CPUs.* In 1v1, the single CPU uses
+the opponent level.
+
+- **Easy** — casual play for kids and learning games: usually takes an
+  immediate win, but picks most other moves at random, misses blocks,
+  and spends Jacks loosely.
+- **Normal** — the tactical heuristic: takes wins, blocks open fours,
+  builds on its team's (and its partner's) lines, spends Jacks sensibly.
+- **Hard** — Normal plus: values open-ended (two-way) runs, aims
+  removals at the opponent's most dangerous line, conserves the
+  two-eyed Jack for decisive plays, and once its team has one sequence
+  it builds deliberately toward the second.
+
+Difficulty is move quality only: every level sees exactly the same
+information a human at that seat would — its own hand plus the public
+board. A CPU partner never sees your cards.
+
+### Viewer (broadcast screen)
+
+Anyone with the PIN can **Watch as viewer** instead of taking a seat —
+from the home screen, or mid-game. The viewer is a poker-broadcast
+table: the board in the middle, the players arranged around it with
+their avatar, name, team colour and card count, the player whose turn
+it is glowing gold, the last action called out in large type, the move
+log, the draw-pile count, and the winning lines at the end. It is built
+to sit on a TV or tablet across the room.
+
+The viewer receives **public state only** — by construction its data
+contains no hand, no legal-move list and no dead-card information for
+any player, and the UI shows no hints or suggested plays. (This is
+verified by an automated payload scan in the integration tests.)
+
+## Tests
+
+```bash
+npm run build
+npm test                 # engine + cpu + simulation suites
+npm run test:integration # rooms over HTTP/WS (spawns its own server)
+```
+
+- **Engine**: board generation (each non-Jack exactly twice, corners
+  free, twins never orthogonally adjacent — over 200 boards), deck and
+  deal counts, legal moves, sequence counting (crossing lines, corner
+  lines, runs of 9 = two sequences), locked chips, dead-card exchange,
+  win and pass-out endings.
+- **CPU**: constructed positions — Normal/Hard always take a completion
+  and always block a one-ended four; Easy takes the win only sometimes;
+  locked chips are never targeted; a CPU's decision is provably
+  independent of the other players' hands.
+- **Simulation**: 250+ full CPU games across 2/4/6 seats (heuristic and
+  random movers) — every game terminates with a winner or the defined
+  draw, with card conservation, corner and locked-chip invariants
+  checked after every turn; plus a Hard-team vs Easy-team batch.
+- **Integration**: room lifecycle over HTTP/WS, host-only controls,
+  difficulty settings applied and locked, per-player hand privacy,
+  spectator payload privacy, avatars reaching the viewer, viewer turn
+  tracking, token reconnect.

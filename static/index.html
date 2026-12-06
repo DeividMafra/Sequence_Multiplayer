@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Sequence — PIN Rooms</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div id="conn-dot" title="connection"></div>
+<div id="toast"></div>
+
+<!-- HOME -->
+<section id="screen-home" class="screen">
+  <h1 class="logo">SEQUENCE</h1>
+  <p class="tagline">The classic card-and-chip board game — now on everyone's phone.</p>
+  <div class="panel">
+    <label>Your name
+      <input id="name-input" type="text" maxlength="24" placeholder="e.g. Ana" autocomplete="name" />
+    </label>
+    <div class="avatar-row">
+      <div id="avatar-preview" class="avatar-disc">?</div>
+      <label class="btn small" for="avatar-input">📷 Add a photo (optional)</label>
+      <input id="avatar-input" type="file" accept="image/*" style="display:none" />
+      <span class="fineprint">Shown at the table and on the TV view.</span>
+    </div>
+    <button id="create-btn" class="btn primary big">Create a room</button>
+    <div class="divider"><span>or join with a PIN</span></div>
+    <label>Room PIN
+      <input id="pin-input" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit PIN" />
+    </label>
+    <button id="join-btn" class="btn big">Join room</button>
+    <button id="watch-btn" class="btn big">📺 Watch as viewer (no seat)</button>
+    <p class="fineprint">Modes: solo (you + a CPU partner vs 2 CPUs), 2v2, 3v3, or 1v1 vs CPU. First to two sequences wins. The viewer is a broadcast screen for a TV or tablet — it sees only what's on the table.</p>
+  </div>
+</section>
+
+<!-- LOBBY -->
+<section id="screen-lobby" class="screen" style="display:none">
+  <h2 class="screen-title">Lobby</h2>
+  <div class="panel">
+    <div class="pin-box">
+      <div>PIN <strong id="lobby-pin">------</strong></div>
+      <img id="lobby-qr" alt="QR code to join this room" style="display:none" />
+      <a id="lobby-link" href="#" target="_blank" rel="noopener"></a>
+      <p class="fineprint">Friends scan the QR or open the link, then enter the PIN.</p>
+    </div>
+    <div id="lobby-host-controls">
+      <div class="seatcount">
+        <span>Players:</span>
+        <button class="btn small seatcount-btn" data-count="2">2 · 1v1</button>
+        <button class="btn small seatcount-btn" data-count="4">4 · 2v2</button>
+        <button class="btn small seatcount-btn" data-count="6">6 · 3v3</button>
+      </div>
+      <div class="level-row">
+        <span>CPU partner level (your team):</span>
+        <div class="seg">
+          <button class="btn small level-btn" data-group="partner" data-level="easy">Easy</button>
+          <button class="btn small level-btn" data-group="partner" data-level="normal">Normal</button>
+          <button class="btn small level-btn" data-group="partner" data-level="hard">Hard</button>
+        </div>
+      </div>
+      <div class="level-row">
+        <span>CPU opponent level:</span>
+        <div class="seg">
+          <button class="btn small level-btn" data-group="opponent" data-level="easy">Easy</button>
+          <button class="btn small level-btn" data-group="opponent" data-level="normal">Normal</button>
+          <button class="btn small level-btn" data-group="opponent" data-level="hard">Hard</button>
+        </div>
+      </div>
+    </div>
+    <p id="lobby-levels-ro" class="fineprint"></p>
+    <div id="lobby-seats"></div>
+    <p id="lobby-hint" class="fineprint"></p>
+    <button id="start-btn" class="btn primary big">Start game</button>
+    <button id="leave-btn" class="btn ghost">Leave room</button>
+  </div>
+</section>
+
+<!-- GAME -->
+<section id="screen-game" class="screen wide" style="display:none">
+  <div id="players-strip"></div>
+  <div id="score-line"></div>
+  <div id="turn-banner" class="turn-banner"></div>
+  <div id="board" class="board"></div>
+  <div id="hand-wrap">
+    <div id="hand"></div>
+    <button id="pass-btn" class="btn primary" style="display:none">No play — pass</button>
+  </div>
+  <div id="game-over" style="display:none">
+    <div id="host-over-controls">
+      <button id="rematch-btn" class="btn primary big">Play again (same seats)</button>
+      <button id="tolobby-btn" class="btn">Back to lobby</button>
+    </div>
+    <p class="fineprint">Waiting for the host to start the next game…</p>
+  </div>
+  <h3 class="log-title">Last moves</h3>
+  <div id="move-log"></div>
+  <button id="leave-btn-2" class="btn ghost">Leave room</button>
+</section>
+
+<!-- VIEWER / BROADCAST -->
+<section id="screen-viewer" class="screen tv" style="display:none">
+  <div id="viewer-action"></div>
+  <div id="viewer-score"></div>
+  <div id="table-wrap">
+    <div id="viewer-board" class="board"></div>
+  </div>
+  <div id="viewer-last"></div>
+  <div id="viewer-log"></div>
+  <button id="leave-btn-3" class="btn ghost">Leave</button>
+</section>
+
+<script type="module" src="/js/client/main.js"></script>
+</body>
+</html>
