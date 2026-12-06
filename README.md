@@ -37,9 +37,14 @@ no database and no environment secrets.
 1. One player taps **Create a room** and shares the 6-digit PIN (the
    lobby also shows a QR code for the join link).
 2. Everyone else enters the PIN and their name to claim a seat. Before
-   joining, a player may optionally add an **avatar photo** (camera or
-   upload; it is downsized on the phone to a small square before it is
-   sent — it is public at the table, like your face would be).
+   joining, a player may optionally add an **avatar photo** — the join
+   screen has a big **📷 Take a picture** button (opens the camera
+   directly on a phone) or **Choose from gallery**, with a preview and
+   Retake/Remove. It is downsized on the phone to a small square before
+   it is sent — and it is public at the table, like your face would be.
+   You can also change or remove your photo later from the lobby (the
+   "Your photo" row, or tap your own avatar in the seat list) — the
+   update reaches every player and the TV view live.
 3. The host picks the table size (2 / 4 / 6 seats), can fill any
    unclaimed seat with a CPU, sets the CPU difficulty (below), and
    starts when every seat is a joined human or a CPU.
@@ -59,6 +64,28 @@ no database and no environment secrets.
 
 If your phone disconnects mid-game, a CPU plays your seat until you
 rejoin with the same device (your seat is restored automatically).
+
+**Hand sizes** (official rules — your hand returns to exactly this
+size after every turn while the deck lasts; it only shrinks once the
+draw pile is empty):
+
+| Players | Cards each |
+| ------- | ---------- |
+| 2 (1v1) | 7 |
+| 4 (2v2, solo) | 6 |
+| 6 (3v3) | 5 |
+
+So in a 2v2 or solo game, six cards is correct — that's the rule, not
+a bug. (The simulation test suite asserts this invariant on every
+turn of every simulated game.)
+
+**Music**: a gentle procedural ambient loop (soft pads and a sparse
+melody, generated in code — there are no audio files) plays while a
+game is live. It starts only after you have tapped something (browser
+autoplay rules), fades out on the end screen and in the lobby, and has
+a 🔊/🔇 toggle on the game screen. Players default to music on; the
+Viewer defaults to off — it's a shared TV — until someone turns it on
+there. The choice is remembered on the device.
 
 ### Modes
 
@@ -130,9 +157,13 @@ npm run test:integration # rooms over HTTP/WS (spawns its own server)
   independent of the other players' hands.
 - **Simulation**: 250+ full CPU games across 2/4/6 seats (heuristic and
   random movers) — every game terminates with a winner or the defined
-  draw, with card conservation, corner and locked-chip invariants
-  checked after every turn; plus a Hard-team vs Easy-team batch.
+  draw, with card conservation, corner, locked-chip and **hand-size**
+  invariants checked after every turn; plus a Hard-team vs Easy-team
+  batch.
 - **Integration**: room lifecycle over HTTP/WS, host-only controls,
   difficulty settings applied and locked, per-player hand privacy,
-  spectator payload privacy, avatars reaching the viewer, viewer turn
-  tracking, token reconnect.
+  spectator payload privacy, avatars reaching players and the viewer
+  (at join, via the lobby update path, and mid-game), invalid/oversize
+  avatar rejection, viewer turn tracking, token reconnect, and static
+  front-end checks (viewport, camera-first avatar input, music
+  toggles, responsive CSS rules).

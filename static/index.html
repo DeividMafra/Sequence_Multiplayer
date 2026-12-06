@@ -19,11 +19,16 @@
     <label>Your name
       <input id="name-input" type="text" maxlength="24" placeholder="e.g. Ana" autocomplete="name" />
     </label>
-    <div class="avatar-row">
-      <div id="avatar-preview" class="avatar-disc">?</div>
-      <label class="btn small" for="avatar-input">📷 Add a photo (optional)</label>
-      <input id="avatar-input" type="file" accept="image/*" style="display:none" />
-      <span class="fineprint">Shown at the table and on the TV view.</span>
+    <div class="avatar-step">
+      <div id="avatar-preview" class="avatar-disc big">?</div>
+      <div class="avatar-actions">
+        <label class="btn primary" for="avatar-input-camera">📷 Take a picture</label>
+        <input id="avatar-input-camera" class="hidden-input" type="file" accept="image/*" capture="user" />
+        <label class="btn" for="avatar-input-gallery">🖼 Choose from gallery</label>
+        <input id="avatar-input-gallery" class="hidden-input" type="file" accept="image/*" />
+        <button id="avatar-remove" class="btn ghost small" style="display:none">✕ Remove photo</button>
+      </div>
+      <span class="fineprint">Your photo shows at the table and on the TV view — smile! Optional: initials work too.</span>
     </div>
     <button id="create-btn" class="btn primary big">Create a room</button>
     <div class="divider"><span>or join with a PIN</span></div>
@@ -71,6 +76,15 @@
       </div>
     </div>
     <p id="lobby-levels-ro" class="fineprint"></p>
+    <div class="avatar-step compact">
+      <div id="lobby-avatar-preview" class="avatar-disc">?</div>
+      <div class="avatar-actions row">
+        <label class="btn small" for="avatar-input-camera">📷 Take a picture</label>
+        <label class="btn small" for="avatar-input-gallery">🖼 Gallery</label>
+        <button id="lobby-avatar-remove" class="btn ghost small" style="display:none">✕ Remove</button>
+      </div>
+      <span class="fineprint">Tap your photo in the list below to change it — everyone sees the update live.</span>
+    </div>
     <div id="lobby-seats"></div>
     <p id="lobby-hint" class="fineprint"></p>
     <button id="start-btn" class="btn primary big">Start game</button>
@@ -83,6 +97,9 @@
   <div id="players-strip"></div>
   <div id="score-line"></div>
   <div id="turn-banner" class="turn-banner"></div>
+  <div class="game-controls">
+    <button id="music-btn" class="btn small">🔊 Music on</button>
+  </div>
   <div id="board" class="board"></div>
   <div id="hand-wrap">
     <div id="hand"></div>
@@ -109,7 +126,10 @@
   </div>
   <div id="viewer-last"></div>
   <div id="viewer-log"></div>
-  <button id="leave-btn-3" class="btn ghost">Leave</button>
+  <div class="viewer-controls">
+    <button id="viewer-music-btn" class="btn small">🔇 Music off</button>
+    <button id="leave-btn-3" class="btn ghost">Leave</button>
+  </div>
 </section>
 
 <script type="module" src="/js/client/main.js"></script>
