@@ -1,8 +1,13 @@
 // Simulation tests for Sequence (run after `npm run build`).
 // Full CPU-vs-CPU games must ALWAYS terminate with a winner or the
 // defined draw, with invariants held throughout: card conservation,
-// no chips on corners, locked chips never removed. Includes random
-// movers and a Hard-vs-Easy team batch (Hard must win a clear majority).
+// no chips on corners, locked chips never removed, and the HAND-SIZE
+// invariant — after the deal and after every completed turn, while the
+// draw pile is non-empty every hand is exactly the mode's size
+// (2 seats: 7, 4 seats: 6, 6 seats: 5); once the pile is empty hands
+// may only shrink, never grow, and no hand ever exceeds the size.
+// Includes random movers and a Hard-vs-Easy team batch (Hard must win
+// a clear majority).
 import assert from "node:assert";
 import {
   applyAction,
@@ -14,6 +19,7 @@ import {
   legalPlays,
   mulberry32,
 } from "../dist/server/shared/engine.js";
+import { HAND_SIZES } from "../dist/server/shared/types.js";
 import { playCpuTurn } from "../dist/server/shared/cpu.js";
 
 let checks = 0;
@@ -24,12 +30,36 @@ const ok = (cond, msg) => {
 
 const CORNERS = [0, 9, 90, 99];
 
-function checkInvariants(state, prevLocked, prevChipTeams, label) {
+function checkInvariants(state, prevLocked, prevChipTeams, label, track) {
   const total =
     state.hands.reduce((n, h) => n + h.length, 0) +
     state.drawPile.length +
     state.discardPile.length;
   ok(total === 104, `${label}: card conservation (got ${total})`);
+  // HAND-SIZE invariant (v2 audit): no hand ever exceeds the mode size;
+  // while the game is live and the draw pile is non-empty every hand is
+  // exactly the mode size (deal, play-then-draw and the dead-card
+  // exchange are all size-preserving); once the pile is empty a hand
+  // may only shrink relative to the previous check, never grow.
+  const handSize = HAND_SIZES[state.seatCount];
+  state.hands.forEach((hand, seat) => {
+    ok(
+      hand.length <= handSize,
+      `${label}: seat ${seat} hand ${hand.length} exceeds mode size ${handSize}`,
+    );
+    if (state.phase === "playing" && state.drawPile.length > 0) {
+      ok(
+        hand.length === handSize,
+        `${label}: seat ${seat} hand ${hand.length} != mode size ${handSize} with ${state.drawPile.length} cards left in the pile`,
+      );
+    }
+    if (track && track.pileEmpty) {
+      ok(
+        hand.length <= track.handSizes[seat],
+        `${label}: seat ${seat} hand GREW from ${track.handSizes[seat]} to ${hand.length} after the draw pile emptied`,
+      );
+    }
+  });
   for (const c of CORNERS) ok(state.chips[c] === null, `${label}: corner stays empty`);
   if (prevLocked) {
     for (let i = 0; i < 100; i++) {
@@ -74,10 +104,19 @@ function playRandomTurn(state, seat, rng) {
 
 function playGame(seatCount, seed, mover) {
   const state = createGame(seatCount, mulberry32(seed));
+  // The deal itself must be exact: every seat at the mode's hand size.
+  const handSize = HAND_SIZES[seatCount];
+  state.hands.forEach((hand, seat) => {
+    ok(
+      hand.length === handSize,
+      `seed ${seed}: deal gave seat ${seat} ${hand.length} cards, mode size is ${handSize}`,
+    );
+  });
   const rng = mulberry32((seed ^ 0x9e3779b9) >>> 0);
   let turns = 0;
   let prevLocked = null;
   let prevChipTeams = null;
+  let track = null;
   while (state.phase === "playing") {
     ok(turns < 5000, `game (seed ${seed}) exceeded 5000 turns — no termination`);
     const seat = state.current;
@@ -86,10 +125,14 @@ function playGame(seatCount, seed, mover) {
       playCpuTurn(state, seat, buildPlayerView(state, seat), rng, mover(seat, state));
     }
     turns++;
-    checkInvariants(state, prevLocked, prevChipTeams, `seed ${seed} turn ${turns}`);
+    checkInvariants(state, prevLocked, prevChipTeams, `seed ${seed} turn ${turns}`, track);
     const locked = computeLocked(state);
     prevLocked = locked;
     prevChipTeams = state.chips.map((c) => (c ? c.team : -1));
+    track = {
+      handSizes: state.hands.map((h) => h.length),
+      pileEmpty: state.drawPile.length === 0,
+    };
   }
   ok(
     state.winner === 0 || state.winner === 1 || state.winner === "draw",

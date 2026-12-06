@@ -10,6 +10,7 @@
   --card-red: #c62828;
 }
 * { box-sizing: border-box; }
+html, body { overflow-x: hidden; }
 body {
   margin: 0;
   font-family: "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -17,6 +18,7 @@ body {
   color: var(--ink);
   min-height: 100vh;
 }
+img { max-width: 100%; }
 #conn-dot {
   position: fixed; top: 10px; right: 12px; width: 12px; height: 12px;
   border-radius: 50%; background: #888; z-index: 50;
@@ -50,11 +52,13 @@ input::placeholder { color: rgba(255,255,255,.45); }
 .btn {
   appearance: none; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.1);
   color: #fff; border-radius: 10px; padding: 10px 16px; font-size: 15px; font-weight: 700;
-  cursor: pointer;
+  cursor: pointer; min-height: 40px;
+  display: inline-flex; align-items: center; justify-content: center; text-align: center;
 }
+.hidden-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
 .btn.primary { background: var(--gold); color: #221a00; border-color: transparent; }
 .btn.big { padding: 14px; font-size: 17px; width: 100%; }
-.btn.small { padding: 6px 10px; font-size: 13px; }
+.btn.small { padding: 6px 10px; font-size: 13px; min-height: 36px; }
 .btn.ghost { background: transparent; opacity: .8; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn.active { background: var(--gold); color: #221a00; border-color: transparent; }
@@ -69,12 +73,12 @@ input::placeholder { color: rgba(255,255,255,.45); }
 #lobby-seats { display: flex; flex-direction: column; gap: 8px; }
 .seat-row {
   display: flex; align-items: center; gap: 10px; background: rgba(255,255,255,.06);
-  border-radius: 10px; padding: 10px 12px;
+  border-radius: 10px; padding: 10px 12px; flex-wrap: wrap;
 }
 .seat-team { width: 18px; height: 18px; border-radius: 50%; flex: none; border: 2px solid rgba(255,255,255,.7); }
 .seat-team.chip-blue { background: var(--blue-chip); }
 .seat-team.chip-red { background: var(--red-chip); }
-.seat-name { font-weight: 700; flex: 1; }
+.seat-name { font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seat-kind { opacity: .85; font-size: 13px; }
 
 /* game */
@@ -100,6 +104,11 @@ input::placeholder { color: rgba(255,255,255,.45); }
   box-shadow: inset 0 0 0 2px rgba(255,255,255,.15), 0 14px 30px rgba(0,0,0,.4);
   user-select: none; -webkit-user-select: none; touch-action: manipulation;
 }
+/* Player board: fluid width — nearly the full phone width on small
+   screens, capped so it stays reachable (and the hand visible) on
+   desktop. Never wider than the viewport: no horizontal scrolling. */
+#board { width: min(94vw, 640px); margin: 0 auto; }
+.game-controls { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 .cell {
   position: relative; aspect-ratio: 0.82; border-radius: 5px; background: #fdfdf8;
   display: flex; align-items: center; justify-content: center; overflow: hidden;
@@ -112,11 +121,11 @@ input::placeholder { color: rgba(255,255,255,.45); }
 @keyframes pulse { 50% { filter: brightness(1.18); } }
 .cardface {
   background: #fff; color: #14213d; border-radius: 8px; border: 1px solid #cfd6e4;
-  width: 62px; height: 86px; display: flex; flex-direction: column; align-items: center;
+  width: clamp(46px, 13vw, 62px); aspect-ratio: 62 / 86; display: flex; flex-direction: column; align-items: center;
   justify-content: center; gap: 0; box-shadow: 0 4px 10px rgba(0,0,0,.3); flex: none;
 }
-.cardface .rank { font-size: 24px; font-weight: 800; line-height: 1; }
-.cardface .suit { font-size: 24px; line-height: 1.05; }
+.cardface .rank { font-size: clamp(17px, 5.4vw, 24px); font-weight: 800; line-height: 1; }
+.cardface .suit { font-size: clamp(17px, 5.4vw, 24px); line-height: 1.05; }
 .cardface.red { color: var(--card-red); }
 .cardface.mini { width: 100%; height: 100%; border: none; box-shadow: none; border-radius: 4px; }
 .cardface.mini .rank { font-size: clamp(8px, 2.6vw, 15px); }
@@ -147,19 +156,31 @@ input::placeholder { color: rgba(255,255,255,.45); }
 #game-over { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
 #host-over-controls { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 340px; }
 @media (max-width: 560px) {
-  .cardface { width: 50px; height: 70px; }
-  .cardface .rank, .cardface .suit { font-size: 20px; }
+  .screen { padding: 14px 10px 40px; }
+  .panel { padding: 16px 14px; }
   .logo { font-size: 34px; }
+  #hand { gap: 6px; }
 }
 
-/* avatars */
-.avatar-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* avatars — a prominent step at join, a compact editor in the lobby */
+.avatar-step {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  background: rgba(255,255,255,.06); border: 1px dashed rgba(255,255,255,.3);
+  border-radius: 12px; padding: 12px;
+}
+.avatar-step.compact { gap: 10px; padding: 10px; }
+.avatar-actions { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 170px; }
+.avatar-actions.row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.avatar-step .fineprint { flex-basis: 100%; text-align: left; }
 .avatar-disc {
   width: 46px; height: 46px; border-radius: 50%; background: #455a75; color: #fff;
   display: flex; align-items: center; justify-content: center; font-weight: 800;
   overflow: hidden; flex: none; font-size: 18px;
 }
+.avatar-disc.big { width: 74px; height: 74px; font-size: 27px; border: 2px solid var(--gold); }
 .avatar-disc img { width: 100%; height: 100%; object-fit: cover; }
+.avatar-edit { cursor: pointer; display: inline-flex; border-radius: 50%; }
+.avatar-edit:hover .seat-avatar, .avatar-edit:focus .seat-avatar { outline: 2px solid var(--gold); }
 .seat-avatar, .pill-avatar {
   width: 34px; height: 34px; border-radius: 50%; object-fit: cover; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
@@ -187,7 +208,8 @@ input::placeholder { color: rgba(255,255,255,.45); }
   box-shadow: 0 24px 60px rgba(0,0,0,.55), inset 0 0 60px rgba(0,0,0,.45);
   padding: 52px 64px;
 }
-#viewer-board { width: min(58vh, 560px); margin: 0 auto; }
+#viewer-board { width: min(92vw, 58vh, 560px); margin: 0 auto; }
+.viewer-controls { display: flex; gap: 10px; justify-content: center; align-items: center; margin-top: 10px; }
 .seat-panel {
   position: absolute; z-index: 5; display: flex; align-items: center; gap: 10px;
   background: rgba(7, 28, 63, .92); border: 2px solid rgba(255,255,255,.25);
@@ -220,4 +242,20 @@ input::placeholder { color: rgba(255,255,255,.45); }
   .panel-avatar { width: 38px; height: 38px; font-size: 15px; }
   .panel-name { font-size: 13px; }
   .panel-sub { font-size: 11px; }
+}
+@media (max-width: 560px) {
+  #table-wrap { padding: 42px 22px; border-width: 6px; border-radius: 26px; margin-top: 26px; }
+  .seat-panel { gap: 6px; padding: 3px 8px 3px 3px; }
+  .panel-avatar { width: 30px; height: 30px; font-size: 12px; }
+  .panel-name { font-size: 12px; }
+  .panel-sub { font-size: 10px; }
+}
+@media (min-width: 1400px) {
+  /* Big TVs: grow the table and the type so names read across the room. */
+  .screen.tv { max-width: 1500px; }
+  #table-wrap { width: min(94vw, 1240px); }
+  #viewer-board { width: min(92vw, 64vh, 680px); }
+  .panel-name { font-size: 21px; }
+  .panel-sub { font-size: 15px; }
+  .panel-avatar { width: 62px; height: 62px; font-size: 22px; }
 }

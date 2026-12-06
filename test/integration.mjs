@@ -136,6 +136,16 @@ const TINY_AVATAR =
   "data:image/jpeg;base64," +
   Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]).toString("base64");
 
+/** Wait until a client receives a NEW error (past index `since`) matching `re`. */
+async function waitForErrorSince(client, re, since, label) {
+  const start = Date.now();
+  for (;;) {
+    if (client.errors.slice(since).some((e) => re.test(e))) return;
+    if (Date.now() - start > 5000) throw new Error(`timeout: ${label}`);
+    await new Promise((r) => setTimeout(r, 60));
+  }
+}
+
 async function main() {
   if (!process.env.BASE_URL) {
     serverProc = spawn("node", ["dist/server/server/server.js"], {
@@ -160,6 +170,30 @@ async function main() {
   const qrText = await qr.text();
   check(qr.ok && qrText.includes("<svg"), "QR endpoint returns an SVG");
 
+  // Static front-end checks (v2): viewport, camera-first avatar picker,
+  // music toggles, and the fluid/responsive CSS rules. (No headless
+  // browser exists here — these assert the rules ship; visual checks
+  // on real devices remain the user's.)
+  const homeHtml = await (await fetch(`${BASE}/`)).text();
+  check(homeHtml.includes('name="viewport"'), "page ships a viewport meta");
+  check(
+    homeHtml.includes('capture="user"'),
+    "avatar picker is camera-first (capture=\"user\" input present)",
+  );
+  check(
+    homeHtml.includes('id="avatar-input-gallery"'),
+    "avatar picker also offers a gallery option",
+  );
+  check(
+    homeHtml.includes('id="music-btn"') && homeHtml.includes('id="viewer-music-btn"'),
+    "music toggle exists on the game screen and the viewer screen",
+  );
+  const cssText = await (await fetch(`${BASE}/styles.css`)).text();
+  check(cssText.includes("@media (max-width: 560px)"), "stylesheet has a small-phone media query");
+  check(cssText.includes("min(94vw"), "player board sizes fluidly from viewport width (min(94vw, …))");
+  check(cssText.includes("clamp("), "stylesheet uses clamp() for fluid sizing");
+  check(cssText.includes("@media (min-width: 1400px)"), "stylesheet scales the viewer up for big TVs");
+
   // Create + join.
   const created = await api("POST", "/api/rooms", { name: "Ana" });
   check(created.status === 200 && /^\d{6}$/.test(created.data.pin), "room created with a 6-digit PIN");
@@ -179,6 +213,12 @@ async function main() {
   await ben.waitFor((v) => v.status === "lobby", "ben lobby view");
   check(ana.view.seats[0].name === "Ana" && ana.view.isHost, "lobby shows host in seat 0");
   check(ben.view.isHost === false, "guest is not host");
+
+  // Avatar UPDATE path (v2): a player changes their photo from the
+  // lobby via {type:"profile"} — it must reach the other players live.
+  ben.send({ type: "profile", avatar: TINY_AVATAR });
+  await ana.waitFor((v) => v.seats[1].avatar === TINY_AVATAR, "ben lobby avatar in ana's view");
+  check(true, "avatar set via the lobby update path reaches another player");
 
   // Lobby controls are host-only.
   ben.send({ type: "lobby", action: "setSeatCount", seatCount: 2 });
@@ -210,6 +250,10 @@ async function main() {
   await tv.connect(pin, viewerJoin.data.token);
   await tv.waitFor((v) => v.spectator === true, "spectator lobby view");
   check(tv.view.game === null, "spectator lobby view has no game yet");
+  check(
+    tv.view.seats[1].avatar === TINY_AVATAR,
+    "viewer sees the avatar set via the lobby update path",
+  );
 
   ana.send({ type: "lobby", action: "start" });
   await ana.waitFor((v) => v.status === "playing" && v.game, "game started (ana)");
@@ -224,6 +268,25 @@ async function main() {
   await ben.waitFor((v) => v.seats[0].avatar === TINY_AVATAR, "avatar in ben's view");
   await tv.waitFor((v) => v.seats[0].avatar === TINY_AVATAR, "avatar in viewer state");
   check(true, "player avatar appears in the spectator state");
+
+  // Avatar validation: garbage and oversize updates are rejected with
+  // an error, and the previously set avatar survives untouched.
+  let errMark = ana.errors.length;
+  ana.send({ type: "profile", avatar: "not-a-data-url" });
+  await waitForErrorSince(ana, /avatar/i, errMark, "invalid avatar rejected");
+  check(true, "invalid avatar data URL is rejected");
+  errMark = ana.errors.length;
+  ana.send({
+    type: "profile",
+    avatar: "data:image/jpeg;base64," + "A".repeat(100_100),
+  });
+  await waitForErrorSince(ana, /avatar/i, errMark, "oversize avatar rejected");
+  check(true, "oversize avatar (>100 KB) is rejected");
+  await new Promise((r) => setTimeout(r, 400));
+  check(
+    ben.view.seats[0].avatar === TINY_AVATAR && tv.view.seats[0].avatar === TINY_AVATAR,
+    "the valid avatar survives the rejected updates",
+  );
 
   // CPU levels are locked once the game has started.
   ana.errors.length = 0;

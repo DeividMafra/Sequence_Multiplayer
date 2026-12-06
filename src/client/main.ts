@@ -1,4 +1,5 @@
 import { connectRoomSocket, el } from "./common.js";
+import { music } from "./music.js";
 import type { GameAction, PlayerView } from "../shared/types.js";
 import { isOneEyedJack, isTwoEyedJack, rankOf, suitOf } from "../shared/types.js";
 
@@ -148,6 +149,8 @@ function connect(): void {
   if (!session) return;
   socket?.close();
   selectedCard = -1;
+  music.configure(session.viewer ? "viewer" : "player");
+  renderMusicButtons();
   socket = connectRoomSocket(session.pin, session.token, {
     onView: (v) => {
       if ((v as TableView).spectator) spectatorView = v as TableView;
@@ -166,8 +169,22 @@ function leaveRoom(): void {
   socket = null;
   view = null;
   spectatorView = null;
+  music.sync(false);
   clearSession();
   showScreen("screen-home");
+}
+
+function renderMusicButtons(): void {
+  const label = music.isEnabled() ? "🔊 Music on" : "🔇 Music off";
+  for (const id of ["music-btn", "viewer-music-btn"]) {
+    const btn = document.getElementById(id) as HTMLButtonElement | null;
+    if (btn) btn.textContent = label;
+  }
+}
+
+function toggleMusic(): void {
+  music.setEnabled(!music.isEnabled());
+  renderMusicButtons();
 }
 
 /* ---------- rendering ---------- */
@@ -177,9 +194,17 @@ function render(): void {
     if (!spectatorView) return;
     showScreen("screen-viewer");
     renderViewer();
+    // Viewer music: off by default (shared TV) until someone enables it.
+    music.sync(
+      spectatorView.status === "playing" &&
+        spectatorView.game?.phase === "playing",
+    );
     return;
   }
   if (!view) return;
+  // Ambient music plays while a game is live; it fades out in the
+  // lobby, on the end screen, and when leaving the room.
+  music.sync(view.status === "playing" && view.game?.phase === "playing");
   if (view.status === "lobby") {
     showScreen("screen-lobby");
     renderLobby();
@@ -209,8 +234,14 @@ function renderLobby(): void {
     const dot = seat.kind === "cpu" ? "🤖" : seat.kind === "open" ? "·" : seat.connected ? "🟢" : "⚪";
     const kind =
       seat.kind === "cpu" ? "CPU" : seat.kind === "open" ? "Open seat" : seat.index === v.youSeat ? "You" : "Player";
+    // Your own avatar is a tap target: it reopens the camera picker,
+    // and the change is broadcast to the whole room (players + viewer).
+    const avatar =
+      seat.index === v.youSeat
+        ? `<label class="avatar-edit" for="avatar-input-camera" title="Change your photo">${avatarHtml(seat, "seat-avatar")}</label>`
+        : avatarHtml(seat, "seat-avatar");
     row.innerHTML = `
-      ${avatarHtml(seat, "seat-avatar")}
+      ${avatar}
       <span class="seat-team ${teamChipClass(seat.team)}"></span>
       <span class="seat-name">${escapeHtml(seat.name)}</span>
       <span class="seat-kind">${dot} ${kind}</span>`;
@@ -536,15 +567,40 @@ function downscaleAvatar(file: File): void {
       socket.send({ type: "profile", avatar: myAvatar });
     }
   };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    toast("Could not read that photo — try another one");
+  };
   img.src = url;
 }
 
+/** Remove the photo everywhere: local preview, storage, and the room. */
+function clearAvatar(): void {
+  myAvatar = null;
+  try {
+    localStorage.removeItem("seq-avatar");
+  } catch {
+    /* ignore */
+  }
+  renderAvatarPreview();
+  if (socket && session && !session.viewer) {
+    socket.send({ type: "profile", avatar: null });
+  }
+}
+
 function renderAvatarPreview(): void {
-  const prev = el<HTMLDivElement>("avatar-preview");
-  if (myAvatar) {
-    prev.innerHTML = `<img src="${myAvatar}" alt="" />`;
-  } else {
-    prev.textContent = "?";
+  for (const id of ["avatar-preview", "lobby-avatar-preview"]) {
+    const prev = document.getElementById(id) as HTMLDivElement | null;
+    if (!prev) continue;
+    if (myAvatar) {
+      prev.innerHTML = `<img src="${myAvatar}" alt="" />`;
+    } else {
+      prev.textContent = "?";
+    }
+  }
+  for (const id of ["avatar-remove", "lobby-avatar-remove"]) {
+    const btn = document.getElementById(id) as HTMLButtonElement | null;
+    if (btn) btn.style.display = myAvatar ? "" : "none";
   }
 }
 
@@ -555,10 +611,24 @@ function init(): void {
     myAvatar = null;
   }
   renderAvatarPreview();
-  el<HTMLInputElement>("avatar-input").onchange = (ev) => {
-    const file = (ev.target as HTMLInputElement).files?.[0];
-    if (file) downscaleAvatar(file);
-  };
+  // Camera-first avatar picking: one input opens the camera directly
+  // (capture="user"), the other opens the photo gallery. Both live on
+  // the home screen's DOM, so the lobby's labels can trigger them too.
+  for (const id of ["avatar-input-camera", "avatar-input-gallery"]) {
+    el<HTMLInputElement>(id).onchange = (ev) => {
+      const input = ev.target as HTMLInputElement;
+      const file = input.files?.[0];
+      input.value = "";
+      if (file) downscaleAvatar(file);
+    };
+  }
+  el<HTMLButtonElement>("avatar-remove").onclick = clearAvatar;
+  el<HTMLButtonElement>("lobby-avatar-remove").onclick = clearAvatar;
+  el<HTMLButtonElement>("music-btn").onclick = toggleMusic;
+  el<HTMLButtonElement>("viewer-music-btn").onclick = toggleMusic;
+  renderMusicButtons();
+  // Any tap is a user gesture: wake the music context if it should play.
+  document.addEventListener("pointerdown", () => music.kick());
   el<HTMLButtonElement>("create-btn").onclick = () => void createRoom();
   el<HTMLButtonElement>("join-btn").onclick = () => {
     const pin = el<HTMLInputElement>("pin-input").value.trim();
