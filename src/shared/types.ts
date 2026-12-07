@@ -152,6 +152,8 @@ export interface PlayerView {
   handCounts: number[];
   drawCount: number;
   current: number;
+  /** Monotonic turn counter (1-based) — identifies each turn uniquely. */
+  turnNumber: number;
   phase: GamePhase;
   winner: number | "draw" | null;
   sequences: number[];

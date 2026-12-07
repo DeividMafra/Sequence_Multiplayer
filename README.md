@@ -44,13 +44,14 @@ no database and no environment secrets.
    (opens the camera directly on a phone) or **Choose from gallery**,
    with a preview and Retake/Remove. The photo is downsized on the
    phone to a small square before it is sent — and it is public at
-   the table, like your face would be. You can also **edit your name
-   or photo later** — from the lobby ("Your name / photo" row, or tap
-   your own avatar in the seat list) and from the same editor on the
-   game screen mid-game. Edits are display-only (they never touch
-   seats, hands or turns) and reach every player and the TV view
-   live. Names are capped at 24 characters; an empty edit keeps the
-   name you already had.
+   the table, like your face would be. **Your name is set when you
+   enter the room and stays for the whole session** — there is no
+   name editing in the lobby or on the game screen (that keeps the
+   game screen clear for the game). Your **photo** you can still
+   change later, from the lobby (the photo row, or tap your own
+   avatar in the seat list); photo changes are display-only (they
+   never touch seats, hands or turns) and reach every player and
+   the TV view live. Names are capped at 24 characters.
 3. The host picks the table size (2 / 3 / 4 / 6 seats), can fill any
    unclaimed seat with a CPU, sets the CPU difficulty (below), and
    starts when every seat is a joined human or a CPU.
@@ -59,6 +60,9 @@ no database and no environment secrets.
    - **Two-eyed Jacks (J♣ J♦) are wild** — place on any empty space.
    - **One-eyed Jacks (J♥ J♠) remove** one opponent chip — never a chip
      locked in a completed sequence (those show a gold ring and a ★).
+   - Chips are **translucent** — you can read the card printed on a
+     space right through the chip sitting on it. Locked chips keep
+     their fully opaque gold ring and ★.
    - A **dead card** (both of its board spaces already covered) is
      marked DEAD in your hand; on your turn, before playing, you may
      exchange one dead card for a fresh draw (once per turn).
@@ -69,6 +73,17 @@ no database and no environment secrets.
    to complete **one** sequence wins (the official rule for three
    individual players). If the deck runs out and everyone passes in
    turn, the side with more sequences wins; equal is a draw.
+
+**Turn alerts**: when your turn begins, your device makes sure you
+notice — a **vibration** double-pulse (on platforms that support it;
+iOS Safari does not expose vibration to web pages, so it silently
+skips it there), a short two-note **chime** (it follows the music
+toggle: muted music means no chime, but the vibration and visuals
+still fire), a big **YOUR TURN pill** with a soft pulsing glow on
+the board and your hand, and — if the tab is in the background —
+the **tab title flashes** until you come back. If you still haven't
+played about 25 seconds into your turn, you get one gentle reminder
+(vibration + a softer chime), never a nagging loop.
 
 If your phone disconnects mid-game, a CPU plays your seat until you
 rejoin with the same device (your seat is restored automatically).
@@ -193,10 +208,15 @@ npm run test:integration # rooms over HTTP/WS (spawns its own server)
   Hard-team vs Easy-team batch.
 - **Integration**: room lifecycle over HTTP/WS, host-only controls,
   difficulty settings applied and locked, per-player hand privacy,
-  spectator payload privacy, avatars and names reaching players and
-  the viewer (at join, via the lobby update path, and mid-game),
-  invalid-name and invalid/oversize-avatar handling, a live 1v1v1
-  game with a CPU-filled seat, viewer turn tracking, token reconnect,
-  and static front-end checks (viewport, camera-first avatar input,
-  music defaults and toggles, the viewer grid layout, responsive CSS
+  spectator payload privacy, avatars reaching players and the viewer
+  (at join and via the lobby update path), invalid/oversize-avatar
+  handling, entry-only names (post-entry name payloads — lobby or
+  mid-game, well-formed or not — are ignored and change nothing),
+  translucent-chip CSS (fill alphas in the 0.35–0.45 band, locked
+  marker opaque), the turn-alert state machine driven in Node with
+  fake timers (fires once per turn, title flash only while hidden,
+  one ~25 s reminder, clean cancellation), a live 1v1v1 game with a
+  CPU-filled seat, viewer turn tracking, token reconnect, and static
+  front-end checks (viewport, camera-first avatar input, music
+  defaults and toggles, the viewer grid layout, responsive CSS
   rules).

@@ -94,6 +94,41 @@ class AmbientMusic {
     }
   }
 
+  /**
+   * A short two-note turn-alert chime, played through its own gain
+   * straight to the destination so it is independent of the ambient
+   * loop's fade state. Governed by the SAME preference as the music:
+   * a player who muted the music hears no chime (the vibration and
+   * the visual pill still fire — see turn-alerts.ts). The turn chime
+   * is a bright E5→A5; the idle reminder is a softer, lower C5→E5.
+   */
+  chime(soft = false): void {
+    if (!this.isEnabled()) return;
+    const ctx = this.ensureGraph();
+    if (!ctx) return;
+    void ctx.resume();
+    const out = ctx.createGain();
+    out.gain.value = 1;
+    out.connect(ctx.destination);
+    const t0 = ctx.currentTime + 0.03;
+    const notes = soft ? [523.25, 659.25] : [659.25, 880.0];
+    const peak = soft ? 0.05 : 0.09;
+    notes.forEach((freq, i) => {
+      const at = t0 + i * 0.16;
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(peak, at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0008, at + 0.55);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(at);
+      osc.stop(at + 0.6);
+    });
+  }
+
   private ensureGraph(): AudioContext | null {
     if (this.ctx) return this.ctx;
     const AC =

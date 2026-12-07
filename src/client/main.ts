@@ -1,5 +1,6 @@
 import { connectRoomSocket, el } from "./common.js";
 import { music } from "./music.js";
+import { TurnAlerter } from "./turn-alerts.js";
 import type { GameAction, PlayerView } from "../shared/types.js";
 import { isOneEyedJack, isTwoEyedJack, rankOf, suitOf } from "../shared/types.js";
 
@@ -64,6 +65,36 @@ let view: RoomView | null = null;
 let spectatorView: TableView | null = null;
 let selectedCard = -1;
 let myAvatar: string | null = null;
+
+/**
+ * Turn alerts (v4): vibration + chime + YOUR TURN pill/glow + tab
+ * title flash + one idle reminder, fired by a DOM-free state machine
+ * (turn-alerts.ts) fed from render(). The chime rides the music
+ * module, so it follows the same on/off preference as the music.
+ */
+const turnAlerts = new TurnAlerter(
+  {
+    vibrate: (pattern) => {
+      try {
+        navigator.vibrate?.(pattern);
+      } catch {
+        /* unsupported platform (e.g. iOS Safari) — visuals still fire */
+      }
+    },
+    chime: (kind) => music.chime(kind === "reminder"),
+    pill: (on) => {
+      const pill = document.getElementById("turn-pill");
+      if (pill) pill.classList.toggle("show", on);
+      document.getElementById("board")?.classList.toggle("turn-glow", on);
+      document.getElementById("hand-wrap")?.classList.toggle("turn-glow", on);
+    },
+    setTitle: (t) => {
+      document.title = t;
+    },
+    getTitle: () => document.title,
+  },
+  { isHidden: () => document.hidden || !document.hasFocus() },
+);
 
 function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -170,15 +201,7 @@ function connect(): void {
   socket = connectRoomSocket(session.pin, session.token, {
     onView: (v) => {
       if ((v as TableView).spectator) spectatorView = v as TableView;
-      else {
-        view = v as RoomView;
-        // Keep the local session name in step with the server's
-        // (authoritative) name for our seat — e.g. after an edit.
-        const mine = view.seats[view.youSeat];
-        if (mine && session && mine.name !== session.name) {
-          rememberName(mine.name);
-        }
-      }
+      else view = v as RoomView;
       render();
     },
     onError: (e) => toast(e),
@@ -194,6 +217,7 @@ function leaveRoom(): void {
   view = null;
   spectatorView = null;
   music.sync(false);
+  turnAlerts.dispose();
   clearSession();
   showScreen("screen-home");
 }
@@ -231,6 +255,9 @@ function render(): void {
   // lobby, on the end screen, and when leaving the room.
   music.sync(view.status === "playing" && view.game?.phase === "playing");
   if (view.status === "lobby") {
+    // No live game: cancel any turn alert (also resets its memory,
+    // so a rematch's restarted turn counter still alerts).
+    turnAlerts.update(null, false);
     showScreen("screen-lobby");
     renderLobby();
   } else {
@@ -276,32 +303,9 @@ function winnerText(
   return `🏆 ${SIDE_NAMES[winner]} wins!`;
 }
 
-/** Send a name edit for our own seat (display-only; server validates). */
-function sendProfileName(input: HTMLInputElement): void {
-  if (!socket || !session || session.viewer) return;
-  const name = input.value.trim();
-  if (!name) {
-    // Empty keeps the previous name (server rule) — restore the field.
-    input.value = view?.seats[view.youSeat]?.name ?? session.name;
-    return;
-  }
-  socket.send({ type: "profile", name });
-  rememberName(name);
-}
-
-/** Reflect our server-side name into an editor field (unless typing). */
-function syncNameInput(id: string): void {
-  if (!view) return;
-  const input = document.getElementById(id) as HTMLInputElement | null;
-  if (!input || document.activeElement === input) return;
-  const mine = view.seats[view.youSeat];
-  if (mine) input.value = mine.name;
-}
-
 function renderLobby(): void {
   if (!view) return;
   const v = view;
-  syncNameInput("lobby-name-input");
   el<HTMLSpanElement>("lobby-pin").textContent = v.pin;
   const joinUrl = `${location.origin}/?pin=${v.pin}`;
   el<HTMLAnchorElement>("lobby-link").textContent = joinUrl;
@@ -383,7 +387,15 @@ function renderGame(): void {
   if (!view || !view.game) return;
   const v = view;
   const g = view.game;
-  syncNameInput("game-name-input");
+
+  // Turn alerts: feed the state machine on every render. The key
+  // changes every turn, so the bundle fires exactly once per turn
+  // even though views arrive on every broadcast.
+  if (g.phase === "playing") {
+    turnAlerts.update(`${v.pin}:${g.turnNumber}`, g.isYourTurn);
+  } else {
+    turnAlerts.update(null, false);
+  }
 
   // Header strip: players + counts + turn.
   const strip = el<HTMLDivElement>("players-strip");
@@ -513,6 +525,9 @@ function playSelected(cell: number): void {
 }
 
 function sendMove(action: GameAction): void {
+  // Completing a play silences the turn alert right away; the
+  // dead-card exchange is mid-turn, so the alert stays armed for it.
+  if (action.kind !== "exchange") turnAlerts.notifyPlayed();
   socket?.send({ type: "move", gameAction: action });
 }
 
@@ -670,7 +685,7 @@ function clearAvatar(): void {
 }
 
 function renderAvatarPreview(): void {
-  for (const id of ["avatar-preview", "lobby-avatar-preview", "game-avatar-preview"]) {
+  for (const id of ["avatar-preview", "lobby-avatar-preview"]) {
     const prev = document.getElementById(id) as HTMLDivElement | null;
     if (!prev) continue;
     if (myAvatar) {
@@ -679,7 +694,7 @@ function renderAvatarPreview(): void {
       prev.textContent = "?";
     }
   }
-  for (const id of ["avatar-remove", "lobby-avatar-remove", "game-avatar-remove"]) {
+  for (const id of ["avatar-remove", "lobby-avatar-remove"]) {
     const btn = document.getElementById(id) as HTMLButtonElement | null;
     if (btn) btn.style.display = myAvatar ? "" : "none";
   }
@@ -705,12 +720,8 @@ function init(): void {
   }
   el<HTMLButtonElement>("avatar-remove").onclick = clearAvatar;
   el<HTMLButtonElement>("lobby-avatar-remove").onclick = clearAvatar;
-  el<HTMLButtonElement>("game-avatar-remove").onclick = clearAvatar;
-  // Name editors (lobby + game screen): commit on change (blur/Enter).
-  for (const id of ["lobby-name-input", "game-name-input"]) {
-    const input = el<HTMLInputElement>(id);
-    input.addEventListener("change", () => sendProfileName(input));
-  }
+  // Names are edited ONLY on the home (entry) screen — there is no
+  // name field in the lobby or on the game screen (v4).
   // Prefill the home name field with the last name used on this device.
   try {
     const savedName = localStorage.getItem("seq-name");

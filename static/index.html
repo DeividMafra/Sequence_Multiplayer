@@ -84,10 +84,7 @@
         <label class="btn small" for="avatar-input-gallery">🖼 Gallery</label>
         <button id="lobby-avatar-remove" class="btn ghost small" style="display:none">✕ Remove</button>
       </div>
-      <label class="profile-name">Your name
-        <input id="lobby-name-input" type="text" maxlength="24" autocomplete="name" />
-      </label>
-      <span class="fineprint">Edit your name or photo any time — everyone at the table (and the TV view) sees the update live. Tap your photo in the list below to change it, too.</span>
+      <span class="fineprint">Your name is the one you entered with — it stays for the game. Your photo you can change here any time; everyone at the table (and the TV view) sees it live. Tap your photo in the list below to change it, too.</span>
     </div>
     <div id="lobby-seats"></div>
     <p id="lobby-hint" class="fineprint"></p>
@@ -101,19 +98,9 @@
   <div id="players-strip"></div>
   <div id="score-line"></div>
   <div id="turn-banner" class="turn-banner"></div>
+  <div id="turn-pill" class="turn-pill" role="alert">⭐ YOUR TURN</div>
   <div class="game-controls">
     <button id="music-btn" class="btn small">🔊 Music on</button>
-  </div>
-  <div class="profile-edit">
-    <div id="game-avatar-preview" class="avatar-disc">?</div>
-    <label class="profile-name">Your name
-      <input id="game-name-input" type="text" maxlength="24" autocomplete="name" />
-    </label>
-    <div class="avatar-actions row">
-      <label class="btn small" for="avatar-input-camera">📷 Photo</label>
-      <label class="btn small" for="avatar-input-gallery">🖼 Gallery</label>
-      <button id="game-avatar-remove" class="btn ghost small" style="display:none">✕ Remove</button>
-    </div>
   </div>
   <div id="board" class="board"></div>
   <div id="hand-wrap">

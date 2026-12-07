@@ -4,10 +4,13 @@
 // lobby controls, CPU difficulty settings (set in lobby, locked mid-game,
 // seat mapping), per-player hand privacy, SPECTATOR privacy (the viewer
 // payload must contain no hand data at all), avatars reaching the viewer,
-// viewer observing turn changes, and token reconnect.
+// viewer observing turn changes, token reconnect, entry-only names
+// (post-entry name payloads are ignored — v4), translucent chips (v4),
+// and the turn-alert state machine driven in Node with fake timers (v4).
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import WebSocket from "ws";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -194,12 +197,48 @@ async function main() {
   check(cssText.includes("clamp("), "stylesheet uses clamp() for fluid sizing");
   check(cssText.includes("@media (min-width: 1400px)"), "stylesheet scales the viewer up for big TVs");
 
-  // v3 static checks: profile editors (name in lobby + game), viewer
-  // music default-on, and the no-overlap viewer grid layout.
+  // v4 static checks: names are entry-only (no name editor in the
+  // lobby or on the game screen, no profile editor on the game
+  // screen at all), photo editing stays in the lobby, and the game
+  // screen ships the YOUR TURN alert pill.
+  check(homeHtml.includes('id="name-input"'), "the name is collected on the entry (home) screen");
   check(
-    homeHtml.includes('id="lobby-name-input"') && homeHtml.includes('id="game-name-input"'),
-    "name editor exists in the lobby and on the game screen",
+    !homeHtml.includes('id="lobby-name-input"') && !homeHtml.includes('id="game-name-input"'),
+    "no name editor exists after entry (neither lobby nor game screen)",
   );
+  check(
+    !homeHtml.includes("profile-edit"),
+    "the game screen carries no profile editor (more room for the game)",
+  );
+  check(
+    homeHtml.includes('id="lobby-avatar-preview"'),
+    "photo editing remains available in the lobby",
+  );
+  check(homeHtml.includes('id="turn-pill"'), "the game screen ships the YOUR TURN alert pill");
+
+  // v4 translucent chips: every fill alpha in the three team chip
+  // rules sits in the 0.35–0.45 band (the card beneath stays
+  // readable), while the locked-chip gold ring and ★ stay opaque.
+  for (const cls of ["chip-blue", "chip-red", "chip-green"]) {
+    const rule = cssText.match(new RegExp(`\\.chip\\.${cls}\\s*\\{[^}]*\\}`))?.[0] ?? "";
+    const bg = rule.match(/background:[^;]+;/)?.[0] ?? "";
+    const alphas = [...bg.matchAll(/rgba\([^)]*?([\d.]+)\s*\)/g)].map((x) => Number(x[1]));
+    check(
+      alphas.length > 0 && alphas.every((a) => a >= 0.35 && a <= 0.45),
+      `${cls} chip fill is translucent (alphas ${alphas.join("/") || "none"} within 0.35–0.45)`,
+    );
+  }
+  check(
+    /\.chip\.locked span\s*\{[^}]*opacity:\s*1[;\s}]/.test(cssText),
+    "the locked-chip ★ marker stays fully opaque",
+  );
+  check(
+    /\.chip\.locked\s*\{[^}]*border-color:\s*var\(--gold\)/.test(cssText),
+    "locked chips keep their opaque gold ring",
+  );
+
+  // v3 static checks: viewer music default-on, and the no-overlap
+  // viewer grid layout.
   check(
     homeHtml.includes('data-count="3"'),
     "lobby offers the 3-seat 1v1v1 free-for-all table",
@@ -237,6 +276,119 @@ async function main() {
     "seat panels are NOT absolutely positioned (they cannot cover the board)",
   );
 
+  // v4 turn alerts: the client wires the alerter (vibration included)
+  // and the module ships the flashing tab title.
+  check(
+    mainJs.includes("turn-alerts") && mainJs.includes("vibrate"),
+    "the game client wires the turn alerter, vibration included",
+  );
+  const alertsJs = await (await fetch(`${BASE}/js/client/turn-alerts.js`)).text();
+  check(alertsJs.includes("Your turn"), "the turn-alert module ships the flashing tab title");
+
+  // v4 turn-alert STATE MACHINE, driven in Node with fake hooks and
+  // a fake clock (the module is DOM-free by design): fires once per
+  // turn, flashes the title only while hidden, reminds once at ~25 s,
+  // cancels on play / turn end / game over.
+  const alertsPath = path.join(root, "dist/public/js/client/turn-alerts.js");
+  check(existsSync(alertsPath), "the compiled turn-alert module exists for Node-level tests");
+  if (existsSync(alertsPath)) {
+    const { TurnAlerter, TURN_TITLE } = await import(pathToFileURL(alertsPath).href);
+    class FakeClock {
+      constructor() { this.t = 0; this.timers = new Map(); this.nextId = 1; }
+      setTimeout = (cb, ms) => { const id = this.nextId++; this.timers.set(id, { at: this.t + ms, cb, interval: 0 }); return id; };
+      setInterval = (cb, ms) => { const id = this.nextId++; this.timers.set(id, { at: this.t + ms, cb, interval: ms }); return id; };
+      clearTimeout = (id) => { this.timers.delete(id); };
+      clearInterval = (id) => { this.timers.delete(id); };
+      advance(ms) {
+        const end = this.t + ms;
+        for (;;) {
+          let best = null;
+          for (const [id, tm] of this.timers) {
+            if (tm.at <= end && (best === null || tm.at < best.tm.at)) best = { id, tm };
+          }
+          if (!best) break;
+          this.t = best.tm.at;
+          if (best.tm.interval) best.tm.at += best.tm.interval;
+          else this.timers.delete(best.id);
+          best.tm.cb();
+        }
+        this.t = end;
+      }
+    }
+    const clock = new FakeClock();
+    const calls = { vibrate: [], chime: [], pill: [] };
+    let title = "Sequence — PIN Rooms";
+    let hidden = false;
+    const alerter = new TurnAlerter(
+      {
+        vibrate: (p) => calls.vibrate.push(p),
+        chime: (k) => calls.chime.push(k),
+        pill: (on) => calls.pill.push(on),
+        setTitle: (t) => { title = t; },
+        getTitle: () => title,
+      },
+      {
+        isHidden: () => hidden,
+        setTimeoutFn: clock.setTimeout,
+        clearTimeoutFn: clock.clearTimeout,
+        setIntervalFn: clock.setInterval,
+        clearIntervalFn: clock.clearInterval,
+      },
+    );
+    alerter.update("room:1", true);
+    alerter.update("room:1", true);
+    alerter.update("room:1", true);
+    check(
+      calls.vibrate.length === 1 && JSON.stringify(calls.vibrate[0]) === "[120,60,120]",
+      "turn alert vibrates exactly once per turn (double-pulse pattern)",
+    );
+    check(
+      JSON.stringify(calls.chime) === '["turn"]' && calls.pill[calls.pill.length - 1] === true,
+      "turn alert plays the turn chime once and shows the pill",
+    );
+    clock.advance(3000);
+    check(title === "Sequence — PIN Rooms", "tab title is untouched while the tab is visible");
+    hidden = true;
+    clock.advance(1000);
+    check(title === TURN_TITLE, "tab title flashes to the turn alert while the tab is hidden");
+    clock.advance(1000);
+    check(title === "Sequence — PIN Rooms", "tab title alternates back to normal while hidden");
+    hidden = false;
+    clock.advance(1000);
+    check(title === "Sequence — PIN Rooms", "tab title is normal again once the tab is focused");
+    clock.advance(25000);
+    check(
+      calls.vibrate.length === 2 && calls.chime[calls.chime.length - 1] === "reminder",
+      "one idle reminder (vibration + softer chime) fires ~25 s into the turn",
+    );
+    clock.advance(60000);
+    check(calls.vibrate.length === 2, "the idle reminder never repeats (no nagging loop)");
+    alerter.update("room:1", false);
+    check(
+      calls.pill[calls.pill.length - 1] === false && title === "Sequence — PIN Rooms",
+      "alerts cancel when the turn passes (pill off, title restored)",
+    );
+    clock.advance(60000);
+    check(calls.vibrate.length === 2, "no alert timers survive the end of the turn");
+    alerter.update("room:2", true);
+    check(
+      calls.vibrate.length === 3 && calls.chime[calls.chime.length - 1] === "turn",
+      "the next turn alerts again",
+    );
+    alerter.notifyPlayed();
+    check(
+      calls.pill[calls.pill.length - 1] === false,
+      "completing a play silences the alert immediately",
+    );
+    alerter.update("room:2", true);
+    clock.advance(30000);
+    check(calls.vibrate.length === 3, "a silenced turn does not re-fire or remind");
+    alerter.update(null, false);
+    alerter.update("room:1", true);
+    check(calls.vibrate.length === 4, "after game over, a new game's first turn alerts again");
+    alerter.dispose();
+  }
+
   // Create + join.
   const created = await api("POST", "/api/rooms", { name: "Ana" });
   check(created.status === 200 && /^\d{6}$/.test(created.data.pin), "room created with a 6-digit PIN");
@@ -263,11 +415,15 @@ async function main() {
   await ana.waitFor((v) => v.seats[1].avatar === TINY_AVATAR, "ben lobby avatar in ana's view");
   check(true, "avatar set via the lobby update path reaches another player");
 
-  // Name UPDATE path (v3): the same profile message carries a new
-  // display name — it must reach the other players live, too.
+  // Name in a post-entry profile message (v4): IGNORED, silently.
+  // Names are set only when entering the room (create / PIN join);
+  // the seat keeps its entry name for the whole session.
   ben.send({ type: "profile", name: "Benny" });
-  await ana.waitFor((v) => v.seats[1].name === "Benny", "ben renamed in ana's view");
-  check(true, "name set via the lobby update path reaches another player");
+  await new Promise((r) => setTimeout(r, 400));
+  check(
+    ana.view.seats[1].name === "Ben",
+    "a name in a post-entry profile message is ignored (names are entry-only)",
+  );
 
   // Lobby controls are host-only.
   ben.send({ type: "lobby", action: "setSeatCount", seatCount: 2 });
@@ -304,30 +460,28 @@ async function main() {
     "viewer sees the avatar set via the lobby update path",
   );
   check(
-    tv.view.seats[1].name === "Benny",
-    "viewer sees the name set via the lobby update path",
+    tv.view.seats[1].name === "Ben",
+    "viewer sees the entry name (the ignored edit changed nothing)",
   );
 
-  // Name validation (v3): whitespace-only keeps the previous name;
-  // over-long names are rejected with an error; control characters
-  // are stripped before the name is applied.
-  ben.send({ type: "profile", name: "   " });
-  await new Promise((r) => setTimeout(r, 400));
-  check(
-    ana.view.seats[1].name === "Benny",
-    "whitespace-only name keeps the previous name",
-  );
+  // Post-entry name payloads (v4) are ignored wholesale: over-long,
+  // whitespace-only and control-character names all leave the entry
+  // name untouched, and none of them produces an error. (Cleaning
+  // still happens where names ARE set — at entry, in the HTTP
+  // create/join handlers — that path is unchanged from v3.)
   const nameErrMark = ben.errors.length;
   ben.send({ type: "profile", name: "X".repeat(30) });
-  await waitForErrorSince(ben, /name/i, nameErrMark, "over-long name rejected");
-  check(true, "name longer than 24 characters is rejected");
-  check(
-    ana.view.seats[1].name === "Benny",
-    "the previous name survives the rejected edit",
-  );
+  ben.send({ type: "profile", name: "   " });
   ben.send({ type: "profile", name: "Be\u0007n" });
-  await ana.waitFor((v) => v.seats[1].name === "Ben", "control chars stripped");
-  check(true, "control characters are stripped from names");
+  await new Promise((r) => setTimeout(r, 500));
+  check(
+    ana.view.seats[1].name === "Ben",
+    "over-long / whitespace / control-char name payloads never change the entry name",
+  );
+  check(
+    ben.errors.length === nameErrMark,
+    "ignored name payloads are silent (no error comes back)",
+  );
 
   ana.send({ type: "lobby", action: "start" });
   await ana.waitFor((v) => v.status === "playing" && v.game, "game started (ana)");
@@ -362,17 +516,23 @@ async function main() {
     "the valid avatar survives the rejected updates",
   );
 
-  // Name edit MID-GAME (v3): display-only — it must propagate to the
-  // other player and the viewer without disturbing the game.
+  // Name payload MID-GAME (v4): ignored — the entry name stands for
+  // the other player and the viewer, and the game is undisturbed.
+  // (The game screen has no profile editor at all now; this drives
+  // the raw socket message a modified client could still send.
+  // Avatar updates over the same path DO still work mid-game —
+  // that is the photo-only lobby feature exercised above.)
   const anaHandBefore = ana.view.game.hand.slice();
   ana.send({ type: "profile", name: "Ana Maria" });
-  await ben.waitFor((v) => v.seats[0].name === "Ana Maria", "mid-game rename in ben's view");
-  await tv.waitFor((v) => v.seats[0].name === "Ana Maria", "mid-game rename in viewer state");
-  check(true, "name edit during the game reaches players and the viewer");
+  await new Promise((r) => setTimeout(r, 400));
+  check(
+    ben.view.seats[0].name === "Ana" && tv.view.seats[0].name === "Ana",
+    "a mid-game name payload changes nothing (the entry name stands)",
+  );
   check(
     JSON.stringify(ana.view.game.hand) === JSON.stringify(anaHandBefore) &&
       ana.view.game.phase === "playing",
-    "the game itself is untouched by the profile edit",
+    "the game itself is untouched by the ignored payload",
   );
 
   // CPU levels are locked once the game has started.
