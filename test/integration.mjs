@@ -194,6 +194,49 @@ async function main() {
   check(cssText.includes("clamp("), "stylesheet uses clamp() for fluid sizing");
   check(cssText.includes("@media (min-width: 1400px)"), "stylesheet scales the viewer up for big TVs");
 
+  // v3 static checks: profile editors (name in lobby + game), viewer
+  // music default-on, and the no-overlap viewer grid layout.
+  check(
+    homeHtml.includes('id="lobby-name-input"') && homeHtml.includes('id="game-name-input"'),
+    "name editor exists in the lobby and on the game screen",
+  );
+  check(
+    homeHtml.includes('data-count="3"'),
+    "lobby offers the 3-seat 1v1v1 free-for-all table",
+  );
+  const musicJs = await (await fetch(`${BASE}/js/client/music.js`)).text();
+  check(musicJs.includes("seq-music"), "music preference key ships in the client");
+  check(
+    musicJs.includes("MUSIC_DEFAULT_ON = true"),
+    "music defaults ON with no stored preference (players and viewer)",
+  );
+  check(
+    !musicJs.includes('role === "player"'),
+    "the old viewer-off role default is gone",
+  );
+  check(
+    musicJs.includes("localStorage.setItem") && musicJs.includes("setEnabled"),
+    "an explicit toggle writes the stored preference (stored choice wins)",
+  );
+  const mainJs = await (await fetch(`${BASE}/js/client/main.js`)).text();
+  check(
+    mainJs.includes("seat-panel pos-"),
+    "viewer seat panels are placed by grid-area classes, not coordinates",
+  );
+  check(
+    /#table-wrap\s*\{[^}]*display:\s*grid/.test(cssText),
+    "viewer table is a CSS grid (panels in flow around the board)",
+  );
+  check(cssText.includes("grid-template-areas"), "viewer grid uses named areas");
+  check(
+    /#viewer-board\s*\{[^}]*grid-area:\s*board/.test(cssText),
+    "the board owns the grid's centre cell",
+  );
+  check(
+    !/\.seat-panel\s*\{[^}]*position:\s*absolute/.test(cssText),
+    "seat panels are NOT absolutely positioned (they cannot cover the board)",
+  );
+
   // Create + join.
   const created = await api("POST", "/api/rooms", { name: "Ana" });
   check(created.status === 200 && /^\d{6}$/.test(created.data.pin), "room created with a 6-digit PIN");
@@ -219,6 +262,12 @@ async function main() {
   ben.send({ type: "profile", avatar: TINY_AVATAR });
   await ana.waitFor((v) => v.seats[1].avatar === TINY_AVATAR, "ben lobby avatar in ana's view");
   check(true, "avatar set via the lobby update path reaches another player");
+
+  // Name UPDATE path (v3): the same profile message carries a new
+  // display name — it must reach the other players live, too.
+  ben.send({ type: "profile", name: "Benny" });
+  await ana.waitFor((v) => v.seats[1].name === "Benny", "ben renamed in ana's view");
+  check(true, "name set via the lobby update path reaches another player");
 
   // Lobby controls are host-only.
   ben.send({ type: "lobby", action: "setSeatCount", seatCount: 2 });
@@ -254,6 +303,31 @@ async function main() {
     tv.view.seats[1].avatar === TINY_AVATAR,
     "viewer sees the avatar set via the lobby update path",
   );
+  check(
+    tv.view.seats[1].name === "Benny",
+    "viewer sees the name set via the lobby update path",
+  );
+
+  // Name validation (v3): whitespace-only keeps the previous name;
+  // over-long names are rejected with an error; control characters
+  // are stripped before the name is applied.
+  ben.send({ type: "profile", name: "   " });
+  await new Promise((r) => setTimeout(r, 400));
+  check(
+    ana.view.seats[1].name === "Benny",
+    "whitespace-only name keeps the previous name",
+  );
+  const nameErrMark = ben.errors.length;
+  ben.send({ type: "profile", name: "X".repeat(30) });
+  await waitForErrorSince(ben, /name/i, nameErrMark, "over-long name rejected");
+  check(true, "name longer than 24 characters is rejected");
+  check(
+    ana.view.seats[1].name === "Benny",
+    "the previous name survives the rejected edit",
+  );
+  ben.send({ type: "profile", name: "Be\u0007n" });
+  await ana.waitFor((v) => v.seats[1].name === "Ben", "control chars stripped");
+  check(true, "control characters are stripped from names");
 
   ana.send({ type: "lobby", action: "start" });
   await ana.waitFor((v) => v.status === "playing" && v.game, "game started (ana)");
@@ -286,6 +360,19 @@ async function main() {
   check(
     ben.view.seats[0].avatar === TINY_AVATAR && tv.view.seats[0].avatar === TINY_AVATAR,
     "the valid avatar survives the rejected updates",
+  );
+
+  // Name edit MID-GAME (v3): display-only — it must propagate to the
+  // other player and the viewer without disturbing the game.
+  const anaHandBefore = ana.view.game.hand.slice();
+  ana.send({ type: "profile", name: "Ana Maria" });
+  await ben.waitFor((v) => v.seats[0].name === "Ana Maria", "mid-game rename in ben's view");
+  await tv.waitFor((v) => v.seats[0].name === "Ana Maria", "mid-game rename in viewer state");
+  check(true, "name edit during the game reaches players and the viewer");
+  check(
+    JSON.stringify(ana.view.game.hand) === JSON.stringify(anaHandBefore) &&
+      ana.view.game.phase === "playing",
+    "the game itself is untouched by the profile edit",
   );
 
   // CPU levels are locked once the game has started.
@@ -367,6 +454,118 @@ async function main() {
   const room2 = await api("POST", "/api/rooms", { name: "Solo" });
   check(room2.status === 200 && room2.data.pin !== pin, "second room gets its own PIN");
 
+  // Joiner profile (v3): a player entering an existing room by PIN
+  // arrives with BOTH name and photo already set — the host and a
+  // viewer must see them from the very first lobby view.
+  const pin2 = room2.data.pin;
+  const cleoJoin = await api("POST", "/api/rooms/join", {
+    pin: pin2,
+    name: "Cleo",
+    avatar: TINY_AVATAR,
+  });
+  check(cleoJoin.status === 200 && cleoJoin.data.seat === 1, "joiner claims a seat with her profile attached");
+  const host2 = new Client("Host2", "player");
+  const cleo = new Client("Cleo", "player");
+  const tv2 = new Client("TV2", "viewer");
+  await host2.connect(pin2, room2.data.token);
+  await cleo.connect(pin2, cleoJoin.data.token);
+  const viewer2Join = await api("POST", "/api/rooms/join", { pin: pin2, name: "TV2", viewer: true });
+  await tv2.connect(pin2, viewer2Join.data.token);
+  await host2.waitFor(
+    (v) => v.seats[1]?.name === "Cleo" && v.seats[1]?.avatar === TINY_AVATAR,
+    "joiner profile in host view",
+  );
+  check(true, "joiner arrives in the lobby with name + photo already set (host sees both)");
+  await tv2.waitFor(
+    (v) => v.seats[1]?.name === "Cleo" && v.seats[1]?.avatar === TINY_AVATAR,
+    "joiner profile in viewer state",
+  );
+  check(true, "joiner arrives in the lobby with name + photo already set (viewer sees both)");
+  host2.close();
+  cleo.close();
+  tv2.close();
+
+  // 1v1v1 free-for-all (v3): a 3-seat room — host + one joiner + a
+  // CPU-filled seat. No teams: three sides (blue/red/green), 6 cards
+  // each, and the viewer watches all three colours.
+  const room3 = await api("POST", "/api/rooms", { name: "FfaHost" });
+  const pin3 = room3.data.pin;
+  const piaJoin = await api("POST", "/api/rooms/join", { pin: pin3, name: "Pia" });
+  check(piaJoin.status === 200 && piaJoin.data.seat === 1, "FFA: joiner claims seat 1");
+  const ffaHost = new Client("FfaHost", "player");
+  const pia = new Client("Pia", "player");
+  const tv3 = new Client("TV3", "viewer");
+  await ffaHost.connect(pin3, room3.data.token);
+  await pia.connect(pin3, piaJoin.data.token);
+  ffaHost.send({ type: "lobby", action: "setSeatCount", seatCount: 3 });
+  await ffaHost.waitFor((v) => v.seatCount === 3, "FFA seat count 3");
+  check(true, "host can set a 3-seat (1v1v1) table");
+  ffaHost.send({ type: "lobby", action: "toggleCpu", seat: 2 });
+  await ffaHost.waitFor((v) => v.seats[2].kind === "cpu", "FFA cpu seat filled");
+  const viewer3Join = await api("POST", "/api/rooms/join", { pin: pin3, name: "TV3", viewer: true });
+  await tv3.connect(pin3, viewer3Join.data.token);
+  await tv3.waitFor((v) => v.spectator === true, "FFA spectator lobby view");
+  check(
+    JSON.stringify(tv3.view.seats.map((s) => s.team)) === "[0,1,2]",
+    "viewer sees three sides in FFA (blue / red / green)",
+  );
+  ffaHost.send({ type: "lobby", action: "start" });
+  await ffaHost.waitFor((v) => v.status === "playing" && v.game, "FFA game started");
+  check(ffaHost.view.game.hand.length === 6, "FFA deals 6 cards each (host)");
+  check(pia.view.game.hand.length === 6, "FFA deals 6 cards each (joiner)");
+  check(
+    Array.isArray(ffaHost.view.game.sequences) && ffaHost.view.game.sequences.length === 3,
+    "FFA tracks sequences for three sides",
+  );
+  // Play: the two humans act from their views; the CPU seat answers
+  // on its own. Wait for the CPU's turn to come around AND for a
+  // green (third-side) chip to land on the board.
+  const ffaCurrents = new Set();
+  let ffaMoves = 0;
+  const actFfa = (client) => {
+    const v = client.view;
+    if (!v?.game || v.game.phase !== "playing" || !v.game.isYourTurn) return;
+    const key = JSON.stringify([v.game.chips, v.game.hand, v.game.exchanged]);
+    if (client.actedKeys.has(key)) return;
+    client.actedKeys.add(key);
+    if (v.game.canExchange && v.game.deadCardIndices.length > 0) {
+      client.send({
+        type: "move",
+        gameAction: { kind: "exchange", cardIndex: v.game.deadCardIndices[0] },
+      });
+      return;
+    }
+    if (v.game.moves.length > 0) {
+      const m = v.game.moves[0];
+      client.send({
+        type: "move",
+        gameAction: { kind: m.kind, cardIndex: m.cardIndex, cell: m.targets[0] },
+      });
+      ffaMoves++;
+    } else if (v.game.canPass) {
+      client.send({ type: "move", gameAction: { kind: "pass" } });
+      ffaMoves++;
+    }
+  };
+  const ffaDeadline = Date.now() + 60000;
+  let greenOnBoard = false;
+  while (Date.now() < ffaDeadline) {
+    actFfa(ffaHost);
+    actFfa(pia);
+    if (tv3.view?.game) {
+      ffaCurrents.add(tv3.view.game.current);
+      greenOnBoard = tv3.view.game.chips.some((c) => c && c.team === 2);
+    }
+    if (ffaMoves >= 3 && ffaCurrents.has(2) && greenOnBoard) break;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  check(ffaMoves >= 3, `FFA humans played turns over WS (${ffaMoves} moves)`);
+  check(ffaCurrents.has(2), "the CPU-filled third seat takes its turns in FFA");
+  check(greenOnBoard, "green (third-side) chips appear on the board");
+  ffaHost.close();
+  pia.close();
+  tv3.close();
+
   // Privacy verdict across every payload captured.
   const allViolations = [
     ...ana.violations,
@@ -374,6 +573,12 @@ async function main() {
     ...tv.violations,
     ...late.violations,
     ...ana2.violations,
+    ...host2.violations,
+    ...cleo.violations,
+    ...tv2.violations,
+    ...ffaHost.violations,
+    ...pia.violations,
+    ...tv3.violations,
   ];
   check(
     allViolations.length === 0,

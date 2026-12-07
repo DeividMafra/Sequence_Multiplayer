@@ -134,8 +134,12 @@ function playGame(seatCount, seed, mover) {
       pileEmpty: state.drawPile.length === 0,
     };
   }
+  const sides = state.seatCount === 3 ? 3 : 2;
   ok(
-    state.winner === 0 || state.winner === 1 || state.winner === "draw",
+    state.winner === "draw" ||
+      (Number.isInteger(state.winner) &&
+        state.winner >= 0 &&
+        state.winner < sides),
     `game ended with a defined result (winner=${state.winner})`,
   );
   if (state.winner !== "draw") {
@@ -179,6 +183,33 @@ for (const seats of [2, 4, 6]) {
   }
 }
 
+/* ---------- 1v1v1 free-for-all batches (3 seats, v3) ---------- */
+// Every FFA game must terminate with a winner or the defined draw,
+// with the same invariants — including the hand-size invariant at the
+// FFA deal of 6 (HAND_SIZES[3], exercised by playGame/checkInvariants).
+const ffaPlans = [
+  () => "normal",
+  () => "hard",
+  (seat) => ["easy", "normal", "hard"][seat % 3],
+  (seat) => (seat === 0 ? "hard" : "normal"),
+];
+const ffaTally = { side0: 0, side1: 0, side2: 0, draw: 0 };
+let ffaGames = 0;
+for (let g = 0; g < 40; g++) {
+  const { winner } = playGame(3, 333000 + g * 173, ffaPlans[g % ffaPlans.length]);
+  ffaGames++;
+  totalGames++;
+  if (winner === "draw") ffaTally.draw++;
+  else ffaTally[`side${winner}`]++;
+}
+for (let g = 0; g < 15; g++) {
+  const { winner } = playGame(3, 444000 + g * 91, "random");
+  ffaGames++;
+  totalGames++;
+  if (winner === "draw") ffaTally.draw++;
+  else ffaTally[`side${winner}`]++;
+}
+
 /* ---------- Hard team vs Easy team (4 seats) ---------- */
 let hardWins = 0;
 let easyWins = 0;
@@ -205,5 +236,6 @@ console.log(
   `simulation.test: ${checks} checks passed — ${totalGames} heuristic/random games ` +
     `(avg ${(totalTurns / Math.max(1, totalGames - randomGames)).toFixed(0)} turns, ` +
     `team0 ${tally.team0} / team1 ${tally.team1} / draws ${tally.draw}), ` +
+    `ffa: ${ffaGames} games (side0 ${ffaTally.side0} / side1 ${ffaTally.side1} / side2 ${ffaTally.side2} / draws ${ffaTally.draw}), ` +
     `hard-vs-easy: hard ${hardWins}W ${easyWins}L ${draws}D of ${HVE_GAMES}`,
 );

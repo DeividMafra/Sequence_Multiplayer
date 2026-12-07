@@ -14,6 +14,7 @@ import {
   GameState,
   PlayerView,
   rankOf,
+  sequencesToWin,
   suitOf,
   teamOfSeat,
 } from "../shared/types";
@@ -57,7 +58,7 @@ export interface RoomView {
   seats: SeatPublic[];
   game: PlayerView | null;
   log: string[];
-  sequenceLines: [number[][], number[][]] | null;
+  sequenceLines: number[][][] | null;
   /** Host-set CPU difficulty: partner = host's team, opponent = other team. */
   cpuLevels: { partner: CpuLevel; opponent: CpuLevel };
 }
@@ -71,8 +72,22 @@ export interface TableView {
   seats: SeatPublic[];
   game: SpectatorView | null;
   log: string[];
-  sequenceLines: [number[][], number[][]] | null;
+  sequenceLines: number[][][] | null;
   cpuLevels: { partner: CpuLevel; opponent: CpuLevel };
+}
+
+/** Display names are capped at 24 characters (after cleaning). */
+export const MAX_NAME_CHARS = 24;
+
+/**
+ * Clean a display name: strip control characters and trim. Returns ""
+ * for non-strings and for names that are empty once cleaned — callers
+ * decide the fallback (join: "Player N"; profile edit: keep previous).
+ */
+export function cleanName(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  // eslint-disable-next-line no-control-regex
+  return raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
 }
 
 /** Avatars are client-downscaled to <=128x128 JPEG; cap the payload anyway. */
@@ -131,7 +146,7 @@ export class Room {
     this.resetSeats();
     this.seats[0] = {
       kind: "human",
-      name: hostName,
+      name: cleanName(hostName).slice(0, MAX_NAME_CHARS) || "Host",
       token: hostToken,
       connected: false,
       avatar: hostAvatar,
@@ -175,14 +190,52 @@ export class Room {
 
   /** Set (or clear, with null) a seated player's public avatar photo. */
   setAvatar(seatIndex: number, avatar: unknown): string | null {
+    return this.setProfile(seatIndex, { avatar });
+  }
+
+  /**
+   * Update a seated player's PUBLIC profile — display name and/or
+   * avatar photo. Display-only: it never touches seats, teams, hands
+   * or turn state, so it is safe in the lobby and mid-game alike.
+   *
+   * Name rules: the value is cleaned (control characters stripped,
+   * trimmed); empty after cleaning keeps the previous name; more than
+   * MAX_NAME_CHARS characters is rejected. Avatar rules are unchanged
+   * (small image data URL, or null to clear). A field that is absent
+   * (undefined) is left alone; valid parts are applied even when the
+   * other part is rejected, and the rejection is reported.
+   */
+  setProfile(
+    seatIndex: number,
+    profile: { name?: unknown; avatar?: unknown },
+  ): string | null {
     const seat = this.seats[seatIndex];
     if (!seat || seat.kind !== "human") return "no such player seat";
-    if (avatar !== null && !isValidAvatar(avatar))
-      return "avatar must be a small image data URL";
-    seat.avatar = avatar as string | null;
-    this.touch();
-    this.emit();
-    return null;
+    let error: string | null = null;
+    let changed = false;
+    if (profile.name !== undefined) {
+      const cleaned = cleanName(profile.name);
+      if (cleaned.length > MAX_NAME_CHARS) {
+        error = `name must be at most ${MAX_NAME_CHARS} characters`;
+      } else if (cleaned.length > 0 && cleaned !== seat.name) {
+        seat.name = cleaned;
+        changed = true;
+      }
+      // Empty/whitespace after cleaning: keep the previous name.
+    }
+    if (profile.avatar !== undefined) {
+      if (profile.avatar !== null && !isValidAvatar(profile.avatar)) {
+        error = error ?? "avatar must be a small image data URL";
+      } else if (profile.avatar !== seat.avatar) {
+        seat.avatar = profile.avatar as string | null;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.touch();
+      this.emit();
+    }
+    return error;
   }
 
   claimSeat(
@@ -192,9 +245,12 @@ export class Room {
     const idx = this.seats.findIndex((s) => s.kind === "open");
     if (idx < 0) return null;
     const token = randomBytes(16).toString("hex");
+    // Initial naming truncates to the cap (as the HTTP join always
+    // did); only the profile-edit path rejects over-long names.
+    const cleaned = cleanName(name).slice(0, MAX_NAME_CHARS);
     this.seats[idx] = {
       kind: "human",
-      name: name || `Player ${idx + 1}`,
+      name: cleaned || `Player ${idx + 1}`,
       token,
       connected: false,
       avatar,
@@ -206,7 +262,7 @@ export class Room {
   setSeatCount(count: number, bySeat: number): string | null {
     if (bySeat !== this.hostSeat) return "only the host can change seats";
     if (this.status !== "lobby") return "game already started";
-    if (![2, 4, 6].includes(count)) return "seat count must be 2, 4 or 6";
+    if (![2, 3, 4, 6].includes(count)) return "seat count must be 2, 3, 4 or 6";
     // Refuse to shrink away a joined human.
     for (let i = count; i < this.seats.length; i++) {
       if (this.seats[i].kind === "human")
@@ -273,8 +329,11 @@ export class Room {
   /**
    * The difficulty that drives a seat when a CPU plays it: CPUs on the
    * host's team use the partner level, the rest use the opponent level.
+   * In a 1v1v1 room there is no partner — EVERY CPU-driven seat uses
+   * the opponent level (the partner setting is inapplicable there).
    */
   levelForSeat(seatIndex: number): CpuLevel {
+    if (this.seatCount === 3) return this.cpuLevels.opponent;
     const hostTeam = teamOfSeat(this.hostSeat, this.seatCount);
     return teamOfSeat(seatIndex, this.seatCount) === hostTeam
       ? this.cpuLevels.partner
@@ -392,7 +451,13 @@ export class Room {
             .filter((_, i) => teamOfSeat(i, this.seatCount) === winnerTeam)
             .map((s) => s.name)
             .join(" & ");
-          this.pushLog(`🏆 ${winners} win with two sequences!`);
+          // 1v1v1 is won with ONE sequence (official rule for 3
+          // individual players); every other mode needs two.
+          if (sequencesToWin(this.seatCount) === 1) {
+            this.pushLog(`🏆 ${winners} wins with a sequence!`);
+          } else {
+            this.pushLog(`🏆 ${winners} win with two sequences!`);
+          }
         }
         this.status = "finished";
       } else if (ev.kind === "draw") {
@@ -448,7 +513,7 @@ export class Room {
 
   viewFor(seatIndex: number): RoomView {
     let game: PlayerView | null = null;
-    let lines: [number[][], number[][]] | null = null;
+    let lines: number[][][] | null = null;
     if (this.game && this.status !== "lobby") {
       game = buildPlayerView(this.game, seatIndex);
       lines = sequenceLines(this.game);
@@ -470,7 +535,7 @@ export class Room {
   /** The spectator projection: public table state only, no hands anywhere. */
   tableView(): TableView {
     let game: SpectatorView | null = null;
-    let lines: [number[][], number[][]] | null = null;
+    let lines: number[][][] | null = null;
     if (this.game && this.status !== "lobby") {
       game = buildSpectatorView(this.game);
       lines = sequenceLines(this.game);

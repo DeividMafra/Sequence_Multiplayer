@@ -22,7 +22,7 @@ interface RoomView {
   seats: SeatPublic[];
   game: PlayerView | null;
   log: string[];
-  sequenceLines: [number[][], number[][]] | null;
+  sequenceLines: number[][][] | null;
   cpuLevels: { partner: CpuLevel; opponent: CpuLevel };
 }
 interface SpectatorGame {
@@ -35,7 +35,7 @@ interface SpectatorGame {
   current: number;
   phase: "playing" | "finished";
   winner: number | "draw" | null;
-  sequences: [number, number];
+  sequences: number[];
 }
 interface TableView {
   spectator: true;
@@ -45,12 +45,13 @@ interface TableView {
   seats: SeatPublic[];
   game: SpectatorGame | null;
   log: string[];
-  sequenceLines: [number[][], number[][]] | null;
+  sequenceLines: number[][][] | null;
   cpuLevels: { partner: CpuLevel; opponent: CpuLevel };
 }
 
 const SUIT_GLYPH: Record<string, string> = { S: "♠", H: "♥", D: "♦", C: "♣" };
-const TEAM_NAMES = ["Blue", "Red"];
+/** Side names by side index — the third side (green) exists only in 1v1v1. */
+const SIDE_NAMES = ["Blue", "Red", "Green"];
 
 let session: {
   pin: string;
@@ -102,8 +103,22 @@ function clearSession(): void {
   localStorage.removeItem("seq-session");
 }
 
+/** Remember the player's name on this device (sensible prefill). */
+function rememberName(name: string): void {
+  try {
+    localStorage.setItem("seq-name", name);
+  } catch {
+    /* ignore */
+  }
+  if (session) {
+    session.name = name;
+    saveSession();
+  }
+}
+
 async function createRoom(): Promise<void> {
   const name = el<HTMLInputElement>("name-input").value.trim() || "Host";
+  rememberName(name);
   const resp = await fetch("/api/rooms", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -118,6 +133,7 @@ async function createRoom(): Promise<void> {
 
 async function joinRoom(pin: string, token?: string): Promise<void> {
   const name = el<HTMLInputElement>("name-input").value.trim() || "Player";
+  if (!token) rememberName(name);
   const resp = await fetch("/api/rooms/join", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -154,7 +170,15 @@ function connect(): void {
   socket = connectRoomSocket(session.pin, session.token, {
     onView: (v) => {
       if ((v as TableView).spectator) spectatorView = v as TableView;
-      else view = v as RoomView;
+      else {
+        view = v as RoomView;
+        // Keep the local session name in step with the server's
+        // (authoritative) name for our seat — e.g. after an edit.
+        const mine = view.seats[view.youSeat];
+        if (mine && session && mine.name !== session.name) {
+          rememberName(mine.name);
+        }
+      }
       render();
     },
     onError: (e) => toast(e),
@@ -194,7 +218,8 @@ function render(): void {
     if (!spectatorView) return;
     showScreen("screen-viewer");
     renderViewer();
-    // Viewer music: off by default (shared TV) until someone enables it.
+    // Viewer music: ON by default since v3 (an explicit toggle-off
+    // on this device is still honoured — see music.ts).
     music.sync(
       spectatorView.status === "playing" &&
         spectatorView.game?.phase === "playing",
@@ -215,12 +240,68 @@ function render(): void {
 }
 
 function teamChipClass(team: number): string {
-  return team === 0 ? "chip-blue" : "chip-red";
+  return team === 0 ? "chip-blue" : team === 2 ? "chip-green" : "chip-red";
+}
+
+/** Sides contesting a game, by seat count (3 in the 1v1v1 free-for-all). */
+function sidesInPlay(seatCount: number): number[] {
+  return seatCount === 3 ? [0, 1, 2] : [0, 1];
+}
+
+/** "Blue sequences: 1 · Red sequences: 0 · Draw pile: 42" (+ FFA note). */
+function scoreText(
+  sequences: number[],
+  drawCount: number,
+  seatCount: number,
+  phase: string,
+): string {
+  const parts = sidesInPlay(seatCount).map(
+    (s) => `${SIDE_NAMES[s]} sequences: ${sequences[s] ?? 0}`,
+  );
+  let text = `${parts.join(" · ")} · Draw pile: ${drawCount}`;
+  if (seatCount === 3 && phase === "playing") {
+    text += " · First sequence wins!";
+  }
+  return text;
+}
+
+/** Winner banner text: the winning PLAYER in FFA, the team otherwise. */
+function winnerText(
+  winner: number | "draw",
+  seats: SeatPublic[],
+  seatCount: number,
+): string {
+  if (winner === "draw") return "🤝 It's a draw!";
+  if (seatCount === 3) return `🏆 ${seats[winner]?.name ?? "Someone"} wins!`;
+  return `🏆 ${SIDE_NAMES[winner]} wins!`;
+}
+
+/** Send a name edit for our own seat (display-only; server validates). */
+function sendProfileName(input: HTMLInputElement): void {
+  if (!socket || !session || session.viewer) return;
+  const name = input.value.trim();
+  if (!name) {
+    // Empty keeps the previous name (server rule) — restore the field.
+    input.value = view?.seats[view.youSeat]?.name ?? session.name;
+    return;
+  }
+  socket.send({ type: "profile", name });
+  rememberName(name);
+}
+
+/** Reflect our server-side name into an editor field (unless typing). */
+function syncNameInput(id: string): void {
+  if (!view) return;
+  const input = document.getElementById(id) as HTMLInputElement | null;
+  if (!input || document.activeElement === input) return;
+  const mine = view.seats[view.youSeat];
+  if (mine) input.value = mine.name;
 }
 
 function renderLobby(): void {
   if (!view) return;
   const v = view;
+  syncNameInput("lobby-name-input");
   el<HTMLSpanElement>("lobby-pin").textContent = v.pin;
   const joinUrl = `${location.origin}/?pin=${v.pin}`;
   el<HTMLAnchorElement>("lobby-link").textContent = joinUrl;
@@ -272,8 +353,14 @@ function renderLobby(): void {
     const group = btn.dataset.group as "partner" | "opponent";
     btn.classList.toggle("active", v.cpuLevels[group] === btn.dataset.level);
   }
+  // In a 1v1v1 room there is no partner: the partner-level control is
+  // hidden and every CPU plays at the opponent level (server-enforced).
+  const partnerRow = document.getElementById("level-row-partner");
+  if (partnerRow) partnerRow.style.display = v.seatCount === 3 ? "none" : "";
   el<HTMLParagraphElement>("lobby-levels-ro").textContent =
-    `CPU levels — your team's CPUs: ${v.cpuLevels.partner} · opposing CPUs: ${v.cpuLevels.opponent}`;
+    v.seatCount === 3
+      ? `CPU level (all CPUs in 1v1v1): ${v.cpuLevels.opponent}`
+      : `CPU levels — your team's CPUs: ${v.cpuLevels.partner} · opposing CPUs: ${v.cpuLevels.opponent}`;
 
   const allReady = v.seats.every((s) => s.kind !== "open");
   el<HTMLButtonElement>("start-btn").disabled = !allReady;
@@ -296,6 +383,7 @@ function renderGame(): void {
   if (!view || !view.game) return;
   const v = view;
   const g = view.game;
+  syncNameInput("game-name-input");
 
   // Header strip: players + counts + turn.
   const strip = el<HTMLDivElement>("players-strip");
@@ -309,15 +397,16 @@ function renderGame(): void {
       ${seat.kind === "human" && !seat.connected ? '<span class="pill-off">offline · CPU playing</span>' : ""}`;
     strip.appendChild(p);
   });
-  el<HTMLDivElement>("score-line").textContent =
-    `Blue sequences: ${g.sequences[0]} · Red sequences: ${g.sequences[1]} · Draw pile: ${g.drawCount}`;
+  el<HTMLDivElement>("score-line").textContent = scoreText(
+    g.sequences,
+    g.drawCount,
+    v.seatCount,
+    g.phase,
+  );
 
   const banner = el<HTMLDivElement>("turn-banner");
   if (g.phase === "finished") {
-    banner.textContent =
-      g.winner === "draw"
-        ? "🤝 It's a draw!"
-        : `🏆 ${TEAM_NAMES[g.winner as number]} wins!`;
+    banner.textContent = winnerText(g.winner ?? "draw", v.seats, v.seatCount);
     banner.className = "turn-banner finished";
   } else if (g.isYourTurn) {
     banner.textContent = "⭐ Your turn!";
@@ -429,26 +518,17 @@ function sendMove(action: GameAction): void {
 
 /* ---------- spectator (broadcast) screen ---------- */
 
-/** Panel positions around the table, per seat count: [left%, top%, translate]. */
-const PANEL_POS: Record<number, [number, number, string][]> = {
-  2: [
-    [50, 97, "-50%,-100%"],
-    [50, 3, "-50%,0%"],
-  ],
-  4: [
-    [50, 97, "-50%,-100%"],
-    [98, 50, "-100%,-50%"],
-    [50, 3, "-50%,0%"],
-    [2, 50, "0%,-50%"],
-  ],
-  6: [
-    [50, 97, "-50%,-100%"],
-    [98, 76, "-100%,-50%"],
-    [98, 24, "-100%,-50%"],
-    [50, 3, "-50%,0%"],
-    [2, 24, "0%,-50%"],
-    [2, 76, "0%,-50%"],
-  ],
+/**
+ * Panel placement around the table, per seat count — as CSS grid
+ * areas (see #table-wrap in styles.css). Panels live in normal flow
+ * in the areas around the board's centre cell; nothing is positioned
+ * over the table, so the board is never covered at any size.
+ */
+const PANEL_AREA: Record<number, string[]> = {
+  2: ["bottom", "top"],
+  3: ["bottom", "tr", "tl"],
+  4: ["bottom", "right", "top", "left"],
+  6: ["bottom", "br", "tr", "top", "tl", "bl"],
 };
 
 function renderViewer(): void {
@@ -466,32 +546,33 @@ function renderViewer(): void {
       action.textContent =
         g.winner === "draw"
           ? "🤝 Game over — a draw!"
-          : `🏆 ${TEAM_NAMES[g.winner as number]} wins!`;
+          : winnerText(g.winner ?? "draw", tv.seats, tv.seatCount);
     } else {
       const current = tv.seats[g.current];
       action.textContent = `${current.name} is playing…`;
     }
-    score.textContent =
-      `Blue sequences: ${g.sequences[0]} · Red sequences: ${g.sequences[1]} · Draw pile: ${g.drawCount}`;
+    score.textContent = scoreText(
+      g.sequences,
+      g.drawCount,
+      tv.seatCount,
+      g.phase,
+    );
   }
 
-  // Seat panels around the table.
+  // Seat panels around the table (grid areas — never over the board).
   const wrap = el<HTMLDivElement>("table-wrap");
   wrap.querySelectorAll(".seat-panel").forEach((n) => n.remove());
-  const positions = PANEL_POS[tv.seatCount] ?? PANEL_POS[4];
+  const areas = PANEL_AREA[tv.seatCount] ?? PANEL_AREA[4];
   tv.seats.forEach((seat, i) => {
-    const [left, top, tx] = positions[i % positions.length];
+    const area = areas[i % areas.length];
     const panel = document.createElement("div");
-    panel.className = `seat-panel${g && g.phase === "playing" && g.current === i ? " on-turn" : ""}`;
-    panel.style.left = `${left}%`;
-    panel.style.top = `${top}%`;
-    panel.style.transform = `translate(${tx})`;
+    panel.className = `seat-panel pos-${area}${g && g.phase === "playing" && g.current === i ? " on-turn" : ""}`;
     panel.innerHTML = `
       ${avatarHtml(seat, "panel-avatar")}
       <div class="panel-meta">
         <div class="panel-name">${escapeHtml(seat.name)}</div>
         <div class="panel-sub"><span class="seat-team ${teamChipClass(seat.team)}"></span>
-        ${TEAM_NAMES[seat.team]} · 🂠 ${g ? g.handCounts[i] : 0}${seat.kind === "cpu" ? " · CPU" : ""}</div>
+        ${SIDE_NAMES[seat.team]} · 🂠 ${g ? g.handCounts[i] : 0}${seat.kind === "cpu" ? " · CPU" : ""}</div>
       </div>`;
     wrap.appendChild(panel);
   });
@@ -589,7 +670,7 @@ function clearAvatar(): void {
 }
 
 function renderAvatarPreview(): void {
-  for (const id of ["avatar-preview", "lobby-avatar-preview"]) {
+  for (const id of ["avatar-preview", "lobby-avatar-preview", "game-avatar-preview"]) {
     const prev = document.getElementById(id) as HTMLDivElement | null;
     if (!prev) continue;
     if (myAvatar) {
@@ -598,7 +679,7 @@ function renderAvatarPreview(): void {
       prev.textContent = "?";
     }
   }
-  for (const id of ["avatar-remove", "lobby-avatar-remove"]) {
+  for (const id of ["avatar-remove", "lobby-avatar-remove", "game-avatar-remove"]) {
     const btn = document.getElementById(id) as HTMLButtonElement | null;
     if (btn) btn.style.display = myAvatar ? "" : "none";
   }
@@ -624,6 +705,19 @@ function init(): void {
   }
   el<HTMLButtonElement>("avatar-remove").onclick = clearAvatar;
   el<HTMLButtonElement>("lobby-avatar-remove").onclick = clearAvatar;
+  el<HTMLButtonElement>("game-avatar-remove").onclick = clearAvatar;
+  // Name editors (lobby + game screen): commit on change (blur/Enter).
+  for (const id of ["lobby-name-input", "game-name-input"]) {
+    const input = el<HTMLInputElement>(id);
+    input.addEventListener("change", () => sendProfileName(input));
+  }
+  // Prefill the home name field with the last name used on this device.
+  try {
+    const savedName = localStorage.getItem("seq-name");
+    if (savedName) el<HTMLInputElement>("name-input").value = savedName;
+  } catch {
+    /* ignore */
+  }
   el<HTMLButtonElement>("music-btn").onclick = toggleMusic;
   el<HTMLButtonElement>("viewer-music-btn").onclick = toggleMusic;
   renderMusicButtons();

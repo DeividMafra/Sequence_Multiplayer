@@ -59,11 +59,31 @@ export function nonJackCards(): CardId[] {
 }
 
 /** Cards per hand by seat count (official Sequence deal). */
-export const HAND_SIZES: Record<number, number> = { 2: 7, 4: 6, 6: 5 };
+export const HAND_SIZES: Record<number, number> = { 2: 7, 3: 6, 4: 6, 6: 5 };
 
-/** Team of a seat: 1v1 each seat is its own side; otherwise seats alternate A,B,A,B… */
+/**
+ * Side ("team") of a seat. 1v1 and 1v1v1 are individual games — every
+ * seat is its own side (side = seat, so FFA chips carry the seat's own
+ * colour: blue, red, green). Team games (4/6 seats) alternate A,B,A,B…
+ */
 export function teamOfSeat(seat: number, seatCount: number): number {
-  return seatCount === 2 ? seat : seat % 2;
+  return seatCount === 2 || seatCount === 3 ? seat : seat % 2;
+}
+
+/** How many sides contest a game: 3 in 1v1v1, otherwise 2. */
+export function sideCount(seatCount: number): number {
+  return seatCount === 3 ? 3 : 2;
+}
+
+/**
+ * Sequences needed to win (official Jax rules): TWO for 2 players /
+ * 2 teams, but only ONE for 3 individual players (1v1v1 free-for-all).
+ * Confirmed against Wikipedia's "Sequence (game)" winning section and
+ * officialgamerules.org: "With 3 players or 3 teams, only one Sequence
+ * is required to win."
+ */
+export function sequencesToWin(seatCount: number): number {
+  return seatCount === 3 ? 1 : 2;
 }
 
 export interface Chip {
@@ -98,10 +118,10 @@ export interface GameState {
   exchanged: boolean;
   consecutivePasses: number;
   phase: GamePhase;
-  /** Winning team index, "draw", or null while playing. */
+  /** Winning side index, "draw", or null while playing. */
   winner: number | "draw" | null;
-  /** Sequences per team, recomputed after every action. */
-  sequences: [number, number];
+  /** Sequences per side (length = sideCount), recomputed after every action. */
+  sequences: number[];
   /** Structured event log (server renders it with player names). */
   events: GameEvent[];
   turnNumber: number;
@@ -134,7 +154,7 @@ export interface PlayerView {
   current: number;
   phase: GamePhase;
   winner: number | "draw" | null;
-  sequences: [number, number];
+  sequences: number[];
   /** Legal options for the viewer, only when it is their turn. */
   moves: PlayOption[];
   deadCardIndices: number[];
@@ -160,5 +180,5 @@ export interface SpectatorView {
   current: number;
   phase: GamePhase;
   winner: number | "draw" | null;
-  sequences: [number, number];
+  sequences: number[];
 }

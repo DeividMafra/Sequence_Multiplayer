@@ -7,6 +7,7 @@
   --ink: #f4f7ff;
   --blue-chip: #2f6fd0;
   --red-chip: #d23b3b;
+  --green-chip: #35a457;
   --card-red: #c62828;
 }
 * { box-sizing: border-box; }
@@ -78,6 +79,7 @@ input::placeholder { color: rgba(255,255,255,.45); }
 .seat-team { width: 18px; height: 18px; border-radius: 50%; flex: none; border: 2px solid rgba(255,255,255,.7); }
 .seat-team.chip-blue { background: var(--blue-chip); }
 .seat-team.chip-red { background: var(--red-chip); }
+.seat-team.chip-green { background: var(--green-chip); }
 .seat-name { font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seat-kind { opacity: .85; font-size: 13px; }
 
@@ -139,6 +141,7 @@ input::placeholder { color: rgba(255,255,255,.45); }
 }
 .chip.chip-blue { background: radial-gradient(circle at 35% 30%, #6ea8ff, var(--blue-chip) 65%); }
 .chip.chip-red { background: radial-gradient(circle at 35% 30%, #ff9a8a, var(--red-chip) 65%); }
+.chip.chip-green { background: radial-gradient(circle at 35% 30%, #93e2ab, var(--green-chip) 65%); }
 .chip.locked { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold), 0 2px 6px rgba(0,0,0,.45); }
 
 #hand-wrap { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
@@ -161,6 +164,16 @@ input::placeholder { color: rgba(255,255,255,.45); }
   .logo { font-size: 34px; }
   #hand { gap: 6px; }
 }
+
+/* profile editor (name + photo) — compact row in the lobby & game */
+.profile-name { flex: 1; min-width: 150px; }
+.profile-name input { width: 100%; }
+.profile-edit {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  background: rgba(255,255,255,.06); border: 1px dashed rgba(255,255,255,.3);
+  border-radius: 12px; padding: 10px 12px; margin-bottom: 12px;
+}
+.profile-edit .profile-name { margin: 0; }
 
 /* avatars — a prominent step at join, a compact editor in the lobby */
 .avatar-step {
@@ -188,6 +201,7 @@ input::placeholder { color: rgba(255,255,255,.45); }
 }
 .seat-avatar.initials.team0, .pill-avatar.initials.team0 { background: var(--blue-chip); }
 .seat-avatar.initials.team1, .pill-avatar.initials.team1 { background: var(--red-chip); }
+.seat-avatar.initials.team2, .pill-avatar.initials.team2 { background: var(--green-chip); }
 
 /* CPU level controls */
 .level-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; font-size: 14px; font-weight: 600; }
@@ -201,21 +215,41 @@ input::placeholder { color: rgba(255,255,255,.45); }
   min-height: 1.3em; text-shadow: 0 2px 0 rgba(0,0,0,.35);
 }
 #viewer-score { text-align: center; font-size: clamp(14px, 2vw, 19px); opacity: .92; margin: 4px 0 8px; }
+/* v3 layout: the table is a CSS grid — the board owns the centre cell
+   and every seat panel sits in a grid area AROUND it, in normal flow.
+   Panels can shrink or wrap, but they can never overlap the board. */
 #table-wrap {
-  position: relative; width: min(96vw, 1020px); margin: 34px auto 10px;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-areas:
+    "tl top tr"
+    "left board right"
+    "bl bottom br";
+  align-items: center;
+  justify-items: center;
+  gap: 12px 16px;
+  width: min(96vw, 1020px); margin: 16px auto 10px;
   background: radial-gradient(90% 90% at 50% 40%, #14532d 0%, #0c3a20 70%, #082b17 100%);
   border: 10px solid #4a2f1d; border-radius: 48px;
   box-shadow: 0 24px 60px rgba(0,0,0,.55), inset 0 0 60px rgba(0,0,0,.45);
-  padding: 52px 64px;
+  padding: 24px;
 }
-#viewer-board { width: min(92vw, 58vh, 560px); margin: 0 auto; }
+#viewer-board { grid-area: board; width: min(100%, 58vh, 560px); margin: 0 auto; }
 .viewer-controls { display: flex; gap: 10px; justify-content: center; align-items: center; margin-top: 10px; }
 .seat-panel {
-  position: absolute; z-index: 5; display: flex; align-items: center; gap: 10px;
+  display: flex; align-items: center; gap: 10px;
   background: rgba(7, 28, 63, .92); border: 2px solid rgba(255,255,255,.25);
   border-radius: 999px; padding: 6px 16px 6px 6px; min-width: 148px;
   box-shadow: 0 8px 22px rgba(0,0,0,.5);
 }
+.seat-panel.pos-top { grid-area: top; }
+.seat-panel.pos-bottom { grid-area: bottom; }
+.seat-panel.pos-left { grid-area: left; }
+.seat-panel.pos-right { grid-area: right; }
+.seat-panel.pos-tl { grid-area: tl; }
+.seat-panel.pos-tr { grid-area: tr; }
+.seat-panel.pos-bl { grid-area: bl; }
+.seat-panel.pos-br { grid-area: br; }
 .seat-panel.on-turn {
   border-color: var(--gold);
   box-shadow: 0 0 0 3px var(--gold), 0 0 34px rgba(255,198,26,.75);
@@ -228,6 +262,7 @@ input::placeholder { color: rgba(255,255,255,.45); }
 }
 .panel-avatar.initials.team0 { background: var(--blue-chip); }
 .panel-avatar.initials.team1 { background: var(--red-chip); }
+.panel-avatar.initials.team2 { background: var(--green-chip); }
 .panel-name { font-weight: 800; font-size: 17px; line-height: 1.1; white-space: nowrap; }
 .panel-sub { display: flex; align-items: center; gap: 6px; font-size: 13px; opacity: .9; white-space: nowrap; }
 #viewer-last {
@@ -236,7 +271,20 @@ input::placeholder { color: rgba(255,255,255,.45); }
 }
 #viewer-log { max-width: 640px; margin: 8px auto; display: flex; flex-direction: column; gap: 3px; font-size: 13.5px; opacity: .9; }
 @media (max-width: 700px) {
-  #table-wrap { padding: 46px 40px; border-radius: 34px; }
+  /* Phones: two flow columns — far-side panels above the board,
+     near-side panels below it. The board still gets its own row:
+     fully visible, never covered. */
+  #table-wrap {
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas:
+      "tl tr"
+      "top top"
+      "left right"
+      "board board"
+      "bl br"
+      "bottom bottom";
+    padding: 16px 12px; border-radius: 34px; gap: 10px;
+  }
   #viewer-board { width: 100%; }
   .seat-panel { min-width: 0; padding: 4px 10px 4px 4px; }
   .panel-avatar { width: 38px; height: 38px; font-size: 15px; }
@@ -244,7 +292,7 @@ input::placeholder { color: rgba(255,255,255,.45); }
   .panel-sub { font-size: 11px; }
 }
 @media (max-width: 560px) {
-  #table-wrap { padding: 42px 22px; border-width: 6px; border-radius: 26px; margin-top: 26px; }
+  #table-wrap { border-width: 6px; border-radius: 26px; margin-top: 12px; }
   .seat-panel { gap: 6px; padding: 3px 8px 3px 3px; }
   .panel-avatar { width: 30px; height: 30px; font-size: 12px; }
   .panel-name { font-size: 12px; }
@@ -254,7 +302,7 @@ input::placeholder { color: rgba(255,255,255,.45); }
   /* Big TVs: grow the table and the type so names read across the room. */
   .screen.tv { max-width: 1500px; }
   #table-wrap { width: min(94vw, 1240px); }
-  #viewer-board { width: min(92vw, 64vh, 680px); }
+  #viewer-board { width: min(100%, 64vh, 680px); }
   .panel-name { font-size: 21px; }
   .panel-sub { font-size: 15px; }
   .panel-avatar { width: 62px; height: 62px; font-size: 22px; }

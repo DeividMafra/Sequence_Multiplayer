@@ -9,14 +9,22 @@
  * start()/kick(), which the app calls after user gestures (creating
  * or joining a room, pressing Start) — never on page load.
  *
- * Preference: localStorage "seq-music" = "on" | "off". With no stored
- * preference, players default ON (once a game starts) and the Viewer
- * defaults OFF (it is a shared TV — silence until someone opts in).
+ * Preference: localStorage "seq-music" = "on" | "off". The stored
+ * value is written ONLY by setEnabled() — i.e. by an explicit tap on
+ * the music toggle — so a stored value is always an explicit user
+ * choice and always wins. With NO stored preference, music defaults
+ * ON for players and for the Viewer alike (v3: the broadcast screen
+ * used to default off; the user asked for it on — joining the room is
+ * a tap, and the pointerdown wake-up covers the rest of the browser
+ * autoplay rules). The role is kept for API compatibility; it no
+ * longer changes the default.
  */
 
 export type MusicRole = "player" | "viewer";
 
 const PREF_KEY = "seq-music";
+/** v3: with no stored preference, music is ON for every role. */
+export const MUSIC_DEFAULT_ON = true;
 const BAR_SECONDS = 8;
 
 // Chord pads as MIDI notes (low, warm voicings).
@@ -53,9 +61,10 @@ class AmbientMusic {
       if (pref === "on") return true;
       if (pref === "off") return false;
     } catch {
-      /* storage unavailable — fall through to the role default */
+      /* storage unavailable — fall through to the default */
     }
-    return this.role === "player";
+    // No stored preference: default ON (players and Viewer alike).
+    return MUSIC_DEFAULT_ON;
   }
 
   setEnabled(on: boolean): void {
