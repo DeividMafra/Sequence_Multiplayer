@@ -36,16 +36,22 @@ no database and no environment secrets.
 
 1. One player taps **Create a room** and shares the 6-digit PIN (the
    lobby also shows a QR code for the join link).
-2. Everyone else enters the PIN and their name to claim a seat. Before
-   joining, a player may optionally add an **avatar photo** — the join
-   screen has a big **📷 Take a picture** button (opens the camera
-   directly on a phone) or **Choose from gallery**, with a preview and
-   Retake/Remove. It is downsized on the phone to a small square before
-   it is sent — and it is public at the table, like your face would be.
-   You can also change or remove your photo later from the lobby (the
-   "Your photo" row, or tap your own avatar in the seat list) — the
-   update reaches every player and the TV view live.
-3. The host picks the table size (2 / 4 / 6 seats), can fill any
+2. Everyone else enters the PIN and their name to claim a seat. The
+   join screen asks for your **name and photo before you take the
+   seat**, so you arrive in the lobby already set: the name field
+   (prefilled with the last name you used on that device) and an
+   **avatar photo** step with a big **📷 Take a picture** button
+   (opens the camera directly on a phone) or **Choose from gallery**,
+   with a preview and Retake/Remove. The photo is downsized on the
+   phone to a small square before it is sent — and it is public at
+   the table, like your face would be. You can also **edit your name
+   or photo later** — from the lobby ("Your name / photo" row, or tap
+   your own avatar in the seat list) and from the same editor on the
+   game screen mid-game. Edits are display-only (they never touch
+   seats, hands or turns) and reach every player and the TV view
+   live. Names are capped at 24 characters; an empty edit keeps the
+   name you already had.
+3. The host picks the table size (2 / 3 / 4 / 6 seats), can fill any
    unclaimed seat with a CPU, sets the CPU difficulty (below), and
    starts when every seat is a joined human or a CPU.
 4. On your turn: tap one of your cards, then tap a highlighted space.
@@ -59,7 +65,9 @@ no database and no environment secrets.
    - You draw back up automatically after playing.
 5. First side to complete **two sequences** (five chips in a row —
    across, down, or diagonal; the four corner spaces are free and count
-   for both teams) wins. If the deck runs out and everyone passes in
+   for both teams) wins — except in **1v1v1**, where the first player
+   to complete **one** sequence wins (the official rule for three
+   individual players). If the deck runs out and everyone passes in
    turn, the side with more sequences wins; equal is a draw.
 
 If your phone disconnects mid-game, a CPU plays your seat until you
@@ -72,6 +80,7 @@ draw pile is empty):
 | Players | Cards each |
 | ------- | ---------- |
 | 2 (1v1) | 7 |
+| 3 (1v1v1) | 6 |
 | 4 (2v2, solo) | 6 |
 | 6 (3v3) | 5 |
 
@@ -82,10 +91,12 @@ turn of every simulated game.)
 **Music**: a gentle procedural ambient loop (soft pads and a sparse
 melody, generated in code — there are no audio files) plays while a
 game is live. It starts only after you have tapped something (browser
-autoplay rules), fades out on the end screen and in the lobby, and has
-a 🔊/🔇 toggle on the game screen. Players default to music on; the
-Viewer defaults to off — it's a shared TV — until someone turns it on
-there. The choice is remembered on the device.
+autoplay rules — joining the room counts), fades out on the end
+screen and in the lobby, and has a 🔊/🔇 toggle on the game screen
+and on the Viewer. Music defaults to **on for players and the Viewer
+alike**; tapping the toggle stores an explicit choice on the device,
+and a stored choice always wins over the default — if you turned the
+Viewer off once, it stays off.
 
 ### Modes
 
@@ -94,9 +105,17 @@ there. The choice is remembered on the device.
 - **2v2 / 3v3 humans**: 4 or 6 seats; friends join by PIN; any seat left
   open can be CPU-filled by the host.
 - **1v1 vs CPU**: 2 seats, CPU-fill the other seat.
+- **1v1v1 free-for-all**: 3 seats, no teams — everyone plays for
+  themselves with their own chip colour (**Blue, Red, Green** — the
+  three chip colours of the physical game). Deal is 6 cards each and
+  the **first player to complete one sequence wins** (the official
+  rule for three individual players — see the rules sources below).
+  A one-eyed Jack removes a chip belonging to *either* opponent
+  (never your own, never a locked chip). If everyone passes in turn,
+  the player with the most sequences wins; a tie is a draw.
 
-Seats alternate teams around the table (Blue, Red, Blue, …), so partners
-sit opposite each other. Blue moves first.
+Seats alternate teams around the table in team modes (Blue, Red,
+Blue, …), so partners sit opposite each other. Blue moves first.
 
 ### CPU difficulty (host sets it in the lobby)
 
@@ -107,7 +126,11 @@ Two settings, locked once the game starts:
 
 In solo mode that is exactly: *partner level = your CPU partner,
 opponent level = the two opposing CPUs.* In 1v1, the single CPU uses
-the opponent level.
+the opponent level. In **1v1v1** there is no partner, so the
+**opponent level applies to every CPU seat** and the partner-level
+control is hidden in the lobby for 3-seat rooms. In free-for-all the
+CPU builds its own lines, blocks the most threatening opponent, and
+aims removals at whichever opposing line is strongest.
 
 - **Easy** — casual play for kids and learning games: usually takes an
   immediate win, but picks most other moves at random, misses blocks,
@@ -131,7 +154,11 @@ table: the board in the middle, the players arranged around it with
 their avatar, name, team colour and card count, the player whose turn
 it is glowing gold, the last action called out in large type, the move
 log, the draw-pile count, and the winning lines at the end. It is built
-to sit on a TV or tablet across the room.
+to sit on a TV or tablet across the room. The layout is a grid — the
+board owns the centre and the player panels sit in the space around
+it, so a panel can never cover the board, on a phone or a TV. In a
+1v1v1 game the three panels sit below the board and in the two top
+corners, with green chips and a green panel for the third player.
 
 The viewer receives **public state only** — by construction its data
 contains no hand, no legal-move list and no dead-card information for
@@ -150,20 +177,26 @@ npm run test:integration # rooms over HTTP/WS (spawns its own server)
   free, twins never orthogonally adjacent — over 200 boards), deck and
   deal counts, legal moves, sequence counting (crossing lines, corner
   lines, runs of 9 = two sequences), locked chips, dead-card exchange,
-  win and pass-out endings.
+  win and pass-out endings — plus the 1v1v1 rules (6-card deal, win at
+  one sequence, removals against either opponent, per-side counting,
+  FFA pass-out).
 - **CPU**: constructed positions — Normal/Hard always take a completion
   and always block a one-ended four; Easy takes the win only sometimes;
   locked chips are never targeted; a CPU's decision is provably
-  independent of the other players' hands.
-- **Simulation**: 250+ full CPU games across 2/4/6 seats (heuristic and
-  random movers) — every game terminates with a winner or the defined
-  draw, with card conservation, corner, locked-chip and **hand-size**
-  invariants checked after every turn; plus a Hard-team vs Easy-team
-  batch.
+  independent of the other players' hands — plus free-for-all tactics
+  (takes the FFA win, blocks the most threatening opponent, removes
+  from the strongest opposing line).
+- **Simulation**: 250+ full CPU games across 2/3/4/6 seats (heuristic
+  and random movers) — every game terminates with a winner or the
+  defined draw, with card conservation, corner, locked-chip and
+  **hand-size** invariants checked after every turn; plus a
+  Hard-team vs Easy-team batch.
 - **Integration**: room lifecycle over HTTP/WS, host-only controls,
   difficulty settings applied and locked, per-player hand privacy,
-  spectator payload privacy, avatars reaching players and the viewer
-  (at join, via the lobby update path, and mid-game), invalid/oversize
-  avatar rejection, viewer turn tracking, token reconnect, and static
-  front-end checks (viewport, camera-first avatar input, music
-  toggles, responsive CSS rules).
+  spectator payload privacy, avatars and names reaching players and
+  the viewer (at join, via the lobby update path, and mid-game),
+  invalid-name and invalid/oversize-avatar handling, a live 1v1v1
+  game with a CPU-filled seat, viewer turn tracking, token reconnect,
+  and static front-end checks (viewport, camera-first avatar input,
+  music defaults and toggles, the viewer grid layout, responsive CSS
+  rules).

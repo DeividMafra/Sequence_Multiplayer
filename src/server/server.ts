@@ -3,7 +3,7 @@ import http from "http";
 import path from "path";
 import QRCode from "qrcode";
 import { WebSocketServer, WebSocket } from "ws";
-import { Room, RoomManager, isValidAvatar } from "./rooms";
+import { Room, RoomManager, cleanName, isValidAvatar } from "./rooms";
 import type { GameAction } from "../shared/types";
 
 const PORT = Number(process.env.PORT || 3000);
@@ -44,7 +44,7 @@ function avatarFrom(body: Record<string, unknown>): string | null {
 
 // Create a room: the caller becomes the host in seat 0.
 app.post("/api/rooms", (req, res) => {
-  const name = String(req.body?.name ?? "").slice(0, 24).trim();
+  const name = cleanName(req.body?.name);
   const { room, token } = manager.createRoom(name, avatarFrom(req.body ?? {}));
   res.json({ pin: room.pin, token, seat: 0 });
 });
@@ -73,7 +73,7 @@ app.post("/api/rooms/join", (req, res) => {
     res.status(403).json({ error: "invalid player token for this room" });
     return;
   }
-  const name = String(req.body?.name ?? "").slice(0, 24).trim();
+  const name = cleanName(req.body?.name);
   if (req.body?.viewer === true) {
     const issued = room.addViewer(name);
     res.json({ pin, token: issued.token, viewer: true });
@@ -132,6 +132,7 @@ wss.on("connection", (ws, req) => {
         seat?: number;
         partner?: string;
         opponent?: string;
+        name?: unknown;
         avatar?: unknown;
         gameAction?: GameAction;
       };
@@ -139,7 +140,12 @@ wss.on("connection", (ws, req) => {
       if (seat < 0) {
         error = "spectators cannot do that";
       } else if (msg.type === "profile") {
-        error = room.setAvatar(seat, msg.avatar ?? null);
+        // Display-only profile edit (name and/or avatar). Absent
+        // fields are left unchanged; setProfile validates each part.
+        const profile: { name?: unknown; avatar?: unknown } = {};
+        if (msg.name !== undefined) profile.name = msg.name;
+        if (msg.avatar !== undefined) profile.avatar = msg.avatar;
+        error = room.setProfile(seat, profile);
       } else if (msg.type === "lobby") {
         if (msg.action === "setSeatCount") {
           error = room.setSeatCount(Number(msg.seatCount), seat);

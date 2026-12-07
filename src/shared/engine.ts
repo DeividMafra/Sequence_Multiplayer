@@ -22,6 +22,8 @@ import {
   isOneEyedJack,
   isTwoEyedJack,
   nonJackCards,
+  sequencesToWin,
+  sideCount,
   teamOfSeat,
 } from "./types";
 
@@ -162,7 +164,7 @@ export function createGame(seatCount: number, rng: RNG): GameState {
     consecutivePasses: 0,
     phase: "playing",
     winner: null,
-    sequences: [0, 0],
+    sequences: new Array<number>(sideCount(seatCount)).fill(0),
     events: [],
     turnNumber: 1,
   };
@@ -247,9 +249,13 @@ export function countSequences(
   return { count, lines };
 }
 
-/** Sequence highlight lines for both teams: [team0 lines, team1 lines]. */
-export function sequenceLines(state: GameState): [number[][], number[][]] {
-  return [countSequences(state, 0).lines, countSequences(state, 1).lines];
+/** Sequence highlight lines per side: lines[side] = that side's lines. */
+export function sequenceLines(state: GameState): number[][][] {
+  const out: number[][][] = [];
+  for (let side = 0; side < sideCount(state.seatCount); side++) {
+    out.push(countSequences(state, side).lines);
+  }
+  return out;
 }
 
 /**
@@ -258,7 +264,7 @@ export function sequenceLines(state: GameState): [number[][], number[][]] {
  */
 export function computeLocked(state: GameState): boolean[] {
   const locked = new Array<boolean>(100).fill(false);
-  for (let team = 0; team < 2; team++) {
+  for (let team = 0; team < sideCount(state.seatCount); team++) {
     for (let i = 0; i < 100; i++) {
       const r = rowOf(i);
       const c = colOf(i);
@@ -368,10 +374,10 @@ function endTurn(state: GameState): void {
 }
 
 function refreshSequences(state: GameState): void {
-  state.sequences = [
-    countSequences(state, 0).count,
-    countSequences(state, 1).count,
-  ];
+  state.sequences = Array.from(
+    { length: sideCount(state.seatCount) },
+    (_, side) => countSequences(state, side).count,
+  );
 }
 
 export interface ApplyResult {
@@ -416,9 +422,11 @@ export function applyAction(
     state.consecutivePasses++;
     if (state.consecutivePasses >= state.seatCount) {
       refreshSequences(state);
-      const [s0, s1] = state.sequences;
       state.phase = "finished";
-      state.winner = s0 === s1 ? "draw" : s0 > s1 ? 0 : 1;
+      // Most sequences wins; a tie at the top (incl. all-zero) is a draw.
+      const best = Math.max(...state.sequences);
+      const leaders = state.sequences.filter((n) => n === best).length;
+      state.winner = leaders === 1 ? state.sequences.indexOf(best) : "draw";
       state.events.push({
         seat,
         kind: state.winner === "draw" ? "draw" : "win",
@@ -449,7 +457,7 @@ export function applyAction(
   }
   state.consecutivePasses = 0;
   refreshSequences(state);
-  if (state.sequences[team] >= 2) {
+  if (state.sequences[team] >= sequencesToWin(state.seatCount)) {
     state.phase = "finished";
     state.winner = team;
     state.events.push({ seat, kind: "win", card, cell: action.cell });

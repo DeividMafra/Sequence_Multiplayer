@@ -18,12 +18,17 @@
  * Levels: Easy plays casually (mostly random, loose Jacks, unreliable
  * blocks). Hard is Normal plus two-way-threat valuation, harder-targeted
  * removals, stricter two-eyed conservation, and a second-sequence drive.
+ *
+ * Free-for-all (1v1v1): there is no partner — the same scoring runs
+ * per side, blocking targets the most threatening opponent, and a
+ * removal is valued against the side that owns the chip.
  */
 import {
   CpuLevel,
   GameAction,
   GameState,
   PlayerView,
+  sequencesToWin,
 } from "./types";
 import {
   RNG,
@@ -213,7 +218,13 @@ function chooseScoredAction(
   const scratch = scratchFrom(view);
   const seat = view.seat;
   const team = view.team;
-  const opponent = 1 - team;
+  // Every other side is an opponent: one in team games, two in the
+  // 1v1v1 free-for-all. Blocking targets the MOST threatening of them;
+  // removals are valued against the side that owns the chip.
+  const opponents: number[] = [];
+  for (let s = 0; s < view.sequences.length; s++) {
+    if (s !== team) opponents.push(s);
+  }
   const hard = level === "hard";
 
   if (canExchange(scratch, seat)) {
@@ -226,7 +237,9 @@ function chooseScoredAction(
 
   const baseOwnPotential = teamPotential(scratch, team);
   const baseSeq = countSequences(scratch, team).count;
-  const huntingSecond = view.sequences[team] >= 1;
+  // "Hunting the second sequence" only exists where two are needed.
+  const huntingSecond =
+    sequencesToWin(view.seatCount) > 1 && view.sequences[team] >= 1;
 
   let best: CpuChoice | null = null;
   const consider = (action: GameAction, score: number) => {
@@ -246,7 +259,12 @@ function chooseScoredAction(
         let score =
           seqGain * 100000 +
           potentialGain * (hard && huntingSecond ? 15 : 10);
-        score += blockValue(scratch, opponent, cell);
+        // Block whichever opponent this cell hurts most (in FFA, the
+        // one with the longest open run through the cell).
+        score += Math.max(
+          0,
+          ...opponents.map((o) => blockValue(scratch, o, cell)),
+        );
         if (hard) {
           // Two-way threats: a run the opponent cannot fully block.
           for (const run of runsThrough(sim, team, cell)) {
@@ -273,15 +291,17 @@ function chooseScoredAction(
           score,
         );
       } else {
-        // Removal: value = damage to the opponent's development.
-        const beforePotential = teamPotential(scratch, opponent);
-        const runLen = runLengthThrough(scratch, opponent, cell);
+        // Removal: value = damage to the development of the side that
+        // OWNS the chip (in FFA that may be either opponent).
+        const owner = scratch.chips[cell]?.team ?? opponents[0];
+        const beforePotential = teamPotential(scratch, owner);
+        const runLen = runLengthThrough(scratch, owner, cell);
         const runOpen =
-          runsThrough(scratch, opponent, cell).some(
+          runsThrough(scratch, owner, cell).some(
             (r) => openEnds(scratch, r.cells)[0] === 2,
           );
         sim.chips[cell] = null;
-        const afterPotential = teamPotential(sim, opponent);
+        const afterPotential = teamPotential(sim, owner);
         let score =
           (beforePotential - afterPotential) * (hard ? 20 : 12);
         if (runLen >= 4) score += hard ? 60000 : 40000;

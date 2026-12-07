@@ -55,10 +55,11 @@
       <div class="seatcount">
         <span>Players:</span>
         <button class="btn small seatcount-btn" data-count="2">2 · 1v1</button>
+        <button class="btn small seatcount-btn" data-count="3">3 · 1v1v1</button>
         <button class="btn small seatcount-btn" data-count="4">4 · 2v2</button>
         <button class="btn small seatcount-btn" data-count="6">6 · 3v3</button>
       </div>
-      <div class="level-row">
+      <div class="level-row" id="level-row-partner">
         <span>CPU partner level (your team):</span>
         <div class="seg">
           <button class="btn small level-btn" data-group="partner" data-level="easy">Easy</button>
@@ -83,7 +84,10 @@
         <label class="btn small" for="avatar-input-gallery">🖼 Gallery</label>
         <button id="lobby-avatar-remove" class="btn ghost small" style="display:none">✕ Remove</button>
       </div>
-      <span class="fineprint">Tap your photo in the list below to change it — everyone sees the update live.</span>
+      <label class="profile-name">Your name
+        <input id="lobby-name-input" type="text" maxlength="24" autocomplete="name" />
+      </label>
+      <span class="fineprint">Edit your name or photo any time — everyone at the table (and the TV view) sees the update live. Tap your photo in the list below to change it, too.</span>
     </div>
     <div id="lobby-seats"></div>
     <p id="lobby-hint" class="fineprint"></p>
@@ -99,6 +103,17 @@
   <div id="turn-banner" class="turn-banner"></div>
   <div class="game-controls">
     <button id="music-btn" class="btn small">🔊 Music on</button>
+  </div>
+  <div class="profile-edit">
+    <div id="game-avatar-preview" class="avatar-disc">?</div>
+    <label class="profile-name">Your name
+      <input id="game-name-input" type="text" maxlength="24" autocomplete="name" />
+    </label>
+    <div class="avatar-actions row">
+      <label class="btn small" for="avatar-input-camera">📷 Photo</label>
+      <label class="btn small" for="avatar-input-gallery">🖼 Gallery</label>
+      <button id="game-avatar-remove" class="btn ghost small" style="display:none">✕ Remove</button>
+    </div>
   </div>
   <div id="board" class="board"></div>
   <div id="hand-wrap">
@@ -127,7 +142,7 @@
   <div id="viewer-last"></div>
   <div id="viewer-log"></div>
   <div class="viewer-controls">
-    <button id="viewer-music-btn" class="btn small">🔇 Music off</button>
+    <button id="viewer-music-btn" class="btn small">🔊 Music on</button>
     <button id="leave-btn-3" class="btn ghost">Leave</button>
   </div>
 </section>

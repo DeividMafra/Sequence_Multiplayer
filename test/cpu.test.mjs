@@ -33,7 +33,7 @@ function makeState(seatCount = 4, seed = 42) {
   s.current = 0;
   s.phase = "playing";
   s.winner = null;
-  s.sequences = [0, 0];
+  s.sequences = new Array(seatCount === 3 ? 3 : 2).fill(0);
   s.consecutivePasses = 0;
   s.exchanged = false;
   s.events = [];
@@ -182,6 +182,61 @@ for (const level of ["normal", "hard"]) {
   // The view itself contains no other hand.
   eq(viewA.handCounts.length, 4, "view carries counts for all seats");
   ok(!("hands" in viewA), "view has no hands array");
+}
+
+/* ---------- 1v1v1 free-for-all tactics (v3) ---------- */
+{
+  // FFA: seat 0 completes its (game-winning) sequence at cell 35.
+  const s = makeState(3, 71);
+  for (const i of [31, 32, 33, 34]) chip(s, i, 0);
+  const winCard = s.layout[35];
+  s.hands[0] = [winCard, s.layout[56], s.layout[67]];
+  s.current = 0;
+  for (const level of ["normal", "hard"]) {
+    for (let seed = 1; seed <= 5; seed++) {
+      const action = chooseCpuAction(buildPlayerView(s, 0), mulberry32(seed), level);
+      ok(
+        action.kind === "place" && action.cell === 35,
+        `FFA ${level} takes the winning completion (seed ${seed})`,
+      );
+    }
+  }
+}
+{
+  // FFA: with two opponents threatening, block the MOST dangerous —
+  // side 1's one-ended four (ends at 55) beats side 2's open three.
+  const s = makeState(3, 72);
+  for (const i of [51, 52, 53, 54]) chip(s, i, 1); // side 1 four…
+  chip(s, 50, 2); // …with the far end already taken by side 2
+  for (const i of [71, 72, 73]) chip(s, i, 2); // side 2 open three
+  const blockCard = s.layout[55];
+  s.hands[0] = [blockCard, s.layout[66], s.layout[77]];
+  s.current = 0;
+  for (const level of ["normal", "hard"]) {
+    for (let seed = 1; seed <= 5; seed++) {
+      const action = chooseCpuAction(buildPlayerView(s, 0), mulberry32(seed), level);
+      ok(
+        action.kind === "place" && action.cell === 55,
+        `FFA ${level} blocks the leading opponent's open four (seed ${seed})`,
+      );
+    }
+  }
+}
+{
+  // FFA: a removal is aimed at the strongest opposing line, whichever
+  // opponent owns it — side 1's four beats side 2's pair.
+  const s = makeState(3, 73);
+  for (const i of [51, 52, 53, 54]) chip(s, i, 1);
+  for (const i of [71, 72]) chip(s, i, 2);
+  s.hands[0] = ["JH"];
+  s.current = 0;
+  for (const level of ["normal", "hard"]) {
+    const action = chooseCpuAction(buildPlayerView(s, 0), mulberry32(6), level);
+    ok(
+      action.kind === "remove" && [51, 52, 53, 54].includes(action.cell),
+      `FFA ${level} removes from the strongest opposing line`,
+    );
+  }
 }
 
 console.log(`cpu.test: ${checks} checks passed`);
