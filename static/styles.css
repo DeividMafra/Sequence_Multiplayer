@@ -97,7 +97,10 @@ input::placeholder { color: rgba(255,255,255,.45); }
   text-align: center; font-size: 19px; font-weight: 800; padding: 9px; border-radius: 12px;
   background: rgba(255,255,255,.08); margin-bottom: 12px;
 }
-.turn-banner.yours { background: var(--gold); color: #221a00; }
+/* v5: no "yours" banner state — on your turn the banner is left
+   empty and this rule hides the bar; the YOUR TURN pill is the
+   only your-turn indicator. */
+.turn-banner:empty { display: none; }
 .turn-banner.finished { background: #2e7d32; color: #fff; }
 
 .board {
@@ -153,9 +156,17 @@ input::placeholder { color: rgba(255,255,255,.45); }
 .chip.locked span { opacity: 1; font-weight: 900; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
 
 #hand-wrap { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
-#hand { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-.hand-card { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.hand-card .cardface { cursor: pointer; transition: transform .12s; }
+/* v5: the hand NEVER wraps — a wrapped card drops below the fold,
+   dealt but invisible and untappable (the 7th card of a 1v1 hand on
+   a phone). One row, always: each .hand-card flexes from the full
+   62px card size and shrinks to share the row, so even a 7-card
+   hand fits the narrowest phones — at 360px the row gets
+   (360 − 2×10 screen padding − 6×6 gaps) / 7 ≈ 43px per card, and
+   the face (width: 100% of its column, aspect-ratio kept) scales
+   with the column. */
+#hand { display: flex; gap: 8px; flex-wrap: nowrap; justify-content: center; width: 100%; }
+.hand-card { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: 0 1 62px; min-width: 0; }
+.hand-card .cardface { cursor: pointer; transition: transform .12s; width: 100%; }
 .tag { font-size: 10px; font-weight: 800; letter-spacing: 1px; padding: 2px 7px; border-radius: 999px; }
 .tag.wild { background: var(--gold); color: #221a00; }
 .tag.remove { background: #ff5252; color: #fff; }
@@ -171,6 +182,9 @@ input::placeholder { color: rgba(255,255,255,.45); }
   .panel { padding: 16px 14px; }
   .logo { font-size: 34px; }
   #hand { gap: 6px; }
+  /* v5: hand tags take one step down on phones so WILD / REMOVE /
+     DEAD stay legible inside the narrower hand columns. */
+  .tag { font-size: 9px; letter-spacing: .5px; padding: 2px 5px; }
 }
 
 /* turn alert (v4): a popping YOUR TURN pill plus a calm pulsing

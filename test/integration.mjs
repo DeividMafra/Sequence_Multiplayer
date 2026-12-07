@@ -285,6 +285,61 @@ async function main() {
   const alertsJs = await (await fetch(`${BASE}/js/client/turn-alerts.js`)).text();
   check(alertsJs.includes("Your turn"), "the turn-alert module ships the flashing tab title");
 
+  // v5 static checks: ONE your-turn indicator (the pill) and a hand
+  // that always fits on one row.
+  // (a) The banner no longer carries a your-turn state: the compiled
+  // client never assigns the your-turn text or class to it, the
+  // empty banner hides via CSS, and its other roles (the opponent's
+  // turn, the finished-game message) still render.
+  check(
+    !mainJs.includes("⭐ Your turn!") && !mainJs.includes("turn-banner yours"),
+    "the banner has no your-turn state left (the pill is the only your-turn indicator)",
+  );
+  check(
+    /\.turn-banner:empty\s*\{[^}]*display:\s*none/.test(cssText),
+    "an empty turn banner hides entirely (no stray bar on your turn)",
+  );
+  check(
+    !cssText.includes(".turn-banner.yours"),
+    "the dead .turn-banner.yours style is gone",
+  );
+  check(
+    mainJs.includes("turn-banner finished") && mainJs.includes("winnerText"),
+    "the finished-game banner still renders",
+  );
+  check(
+    mainJs.includes("is playing…"),
+    "the opponent-turn banner text still renders",
+  );
+  // (b) The hand never wraps and sizes to fit 7 cards at 360px:
+  // nowrap row, hand columns that flex-shrink from the full-size
+  // 62px basis, faces that fill their column — plus the arithmetic
+  // on the shipped numbers (small-phone screen padding + hand gap).
+  check(
+    /#hand\s*\{[^}]*flex-wrap:\s*nowrap/.test(cssText),
+    "the hand row never wraps (a wrapped card would hide off-screen)",
+  );
+  check(
+    /\.hand-card\s*\{[^}]*flex:\s*0 1 62px/.test(cssText),
+    "hand columns flex-shrink from the full 62px card size",
+  );
+  check(
+    /\.hand-card \.cardface\s*\{[^}]*width:\s*100%/.test(cssText),
+    "hand card faces fill their (possibly shrunken) column",
+  );
+  const smallPhoneBlock = cssText.match(/@media \(max-width: 560px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+  const handGap = Number(smallPhoneBlock.match(/#hand\s*\{[^}]*gap:\s*([\d.]+)px/)?.[1] ?? NaN);
+  const screenPad = Number(smallPhoneBlock.match(/\.screen\s*\{[^}]*padding:\s*[\d.]+px\s+([\d.]+)px/)?.[1] ?? NaN);
+  const perCard360 = (360 - 2 * screenPad - 6 * handGap) / 7;
+  check(
+    Number.isFinite(perCard360) && perCard360 >= 40,
+    `a 7-card hand fits one row at 360px (${perCard360.toFixed(1)}px per card ≥ 40px)`,
+  );
+  check(
+    /\.tag\s*\{[^}]*font-size:\s*9px/.test(smallPhoneBlock),
+    "hand tags step down a size on small phones (still legible in the narrower columns)",
+  );
+
   // v4 turn-alert STATE MACHINE, driven in Node with fake hooks and
   // a fake clock (the module is DOM-free by design): fires once per
   // turn, flashes the title only while hidden, reminds once at ~25 s,

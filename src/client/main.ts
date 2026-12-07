@@ -421,8 +421,13 @@ function renderGame(): void {
     banner.textContent = winnerText(g.winner ?? "draw", v.seats, v.seatCount);
     banner.className = "turn-banner finished";
   } else if (g.isYourTurn) {
-    banner.textContent = "⭐ Your turn!";
-    banner.className = "turn-banner yours";
+    // v5: the banner stays EMPTY on your turn — the turn pill
+    // (turn-alerts.ts) is the single "your turn" indicator, and the
+    // .turn-banner:empty rule hides the empty bar entirely. The
+    // banner still speaks for the opponent's turn (below) and for
+    // the finished game (above).
+    banner.textContent = "";
+    banner.className = "turn-banner";
   } else {
     banner.textContent = `${view.seats[g.current].name} is playing…`;
     banner.className = "turn-banner";
