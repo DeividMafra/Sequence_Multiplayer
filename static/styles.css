@@ -134,15 +134,23 @@ input::placeholder { color: rgba(255,255,255,.45); }
 .cardface.mini .suit { font-size: clamp(8px, 2.6vw, 15px); }
 .cardface.selected { outline: 3px solid var(--gold); transform: translateY(-8px); }
 .cardface.dead { opacity: .55; filter: grayscale(.5); }
+/* v4: chips are TRANSLUCENT — the fill sits at 40–45% opacity so the
+   card printed on the space (rank + suit) stays clearly readable
+   through the chip. The team colour is carried by the near-opaque
+   rim and the tint, which reads at a glance on light and dark faces. */
 .chip {
   position: absolute; width: 74%; height: 62%; border-radius: 50%; left: 13%; top: 19%;
-  border: 2px solid rgba(255,255,255,.85); box-shadow: 0 2px 6px rgba(0,0,0,.45);
+  border: 3px solid rgba(255,255,255,.9);
+  box-shadow: inset 0 0 0 2px rgba(255,255,255,.45), 0 2px 6px rgba(0,0,0,.45);
   display: flex; align-items: center; justify-content: center; color: #fff; font-size: clamp(8px, 2.4vw, 15px);
 }
-.chip.chip-blue { background: radial-gradient(circle at 35% 30%, #6ea8ff, var(--blue-chip) 65%); }
-.chip.chip-red { background: radial-gradient(circle at 35% 30%, #ff9a8a, var(--red-chip) 65%); }
-.chip.chip-green { background: radial-gradient(circle at 35% 30%, #93e2ab, var(--green-chip) 65%); }
+.chip.chip-blue { background: radial-gradient(circle at 35% 30%, rgba(110,168,255,.45), rgba(47,111,208,.40) 65%); border-color: rgba(47,111,208,.95); }
+.chip.chip-red { background: radial-gradient(circle at 35% 30%, rgba(255,154,138,.45), rgba(210,59,59,.40) 65%); border-color: rgba(210,59,59,.95); }
+.chip.chip-green { background: radial-gradient(circle at 35% 30%, rgba(147,226,171,.45), rgba(53,164,87,.40) 65%); border-color: rgba(53,164,87,.95); }
+/* Locked chips (part of a completed sequence): the gold ring and the
+   ★ marker stay FULLY opaque even though the fill is translucent. */
 .chip.locked { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold), 0 2px 6px rgba(0,0,0,.45); }
+.chip.locked span { opacity: 1; font-weight: 900; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
 
 #hand-wrap { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
 #hand { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
@@ -165,15 +173,34 @@ input::placeholder { color: rgba(255,255,255,.45); }
   #hand { gap: 6px; }
 }
 
-/* profile editor (name + photo) — compact row in the lobby & game */
-.profile-name { flex: 1; min-width: 150px; }
-.profile-name input { width: 100%; }
-.profile-edit {
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  background: rgba(255,255,255,.06); border: 1px dashed rgba(255,255,255,.3);
-  border-radius: 12px; padding: 10px 12px; margin-bottom: 12px;
+/* turn alert (v4): a popping YOUR TURN pill plus a calm pulsing
+   glow on the board edge and the hand, while it is your turn. The
+   pill lives in the flow above the board — it never covers it. */
+.turn-pill {
+  display: none; text-align: center; font-size: 21px; font-weight: 900;
+  letter-spacing: 1px; color: #221a00; background: var(--gold);
+  border-radius: 999px; padding: 10px 18px; margin: 0 auto 12px; max-width: 340px;
 }
-.profile-edit .profile-name { margin: 0; }
+.turn-pill.show {
+  display: block;
+  animation: turnPop .35s ease-out, turnPulse 1.6s ease-in-out .4s infinite;
+}
+@keyframes turnPop {
+  0% { transform: scale(.6); }
+  60% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+@keyframes turnPulse {
+  50% { box-shadow: 0 0 26px rgba(255,198,26,.85); }
+}
+#board.turn-glow { animation: boardGlow 1.6s ease-in-out infinite; }
+@keyframes boardGlow {
+  50% { box-shadow: inset 0 0 0 2px rgba(255,255,255,.15), 0 0 34px rgba(255,198,26,.75); }
+}
+#hand-wrap.turn-glow { border-radius: 14px; animation: handGlow 1.6s ease-in-out infinite; }
+@keyframes handGlow {
+  50% { box-shadow: 0 0 24px rgba(255,198,26,.55); }
+}
 
 /* avatars — a prominent step at join, a compact editor in the lobby */
 .avatar-step {

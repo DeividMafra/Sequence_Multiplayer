@@ -140,10 +140,10 @@ wss.on("connection", (ws, req) => {
       if (seat < 0) {
         error = "spectators cannot do that";
       } else if (msg.type === "profile") {
-        // Display-only profile edit (name and/or avatar). Absent
-        // fields are left unchanged; setProfile validates each part.
-        const profile: { name?: unknown; avatar?: unknown } = {};
-        if (msg.name !== undefined) profile.name = msg.name;
+        // Post-entry profile update: AVATAR only. Names are set at
+        // entry (create / join) and immutable afterwards, so a name
+        // in this payload is ignored by design (see Room.setProfile).
+        const profile: { avatar?: unknown } = {};
         if (msg.avatar !== undefined) profile.avatar = msg.avatar;
         error = room.setProfile(seat, profile);
       } else if (msg.type === "lobby") {

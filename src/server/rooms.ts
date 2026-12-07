@@ -194,16 +194,20 @@ export class Room {
   }
 
   /**
-   * Update a seated player's PUBLIC profile — display name and/or
-   * avatar photo. Display-only: it never touches seats, teams, hands
-   * or turn state, so it is safe in the lobby and mid-game alike.
+   * Update a seated player's public AVATAR photo after entry.
+   * Display-only: it never touches seats, teams, hands or turn
+   * state, so it is safe in the lobby and mid-game alike.
    *
-   * Name rules: the value is cleaned (control characters stripped,
-   * trimmed); empty after cleaning keeps the previous name; more than
-   * MAX_NAME_CHARS characters is rejected. Avatar rules are unchanged
-   * (small image data URL, or null to clear). A field that is absent
-   * (undefined) is left alone; valid parts are applied even when the
-   * other part is rejected, and the rejection is reported.
+   * Names are NOT editable here: a display name is set once, when
+   * the player enters the room (host create / PIN join / seat
+   * claim), and is immutable for the life of the seat — v4 removed
+   * post-entry name editing so the game screen carries no profile
+   * editor at all. A `name` field in a post-entry profile payload
+   * is ignored by design (not applied, not an error).
+   *
+   * Avatar rules: a small image data URL, or null to clear; an
+   * absent field (undefined) is left alone. An invalid avatar is
+   * rejected and the previous one survives.
    */
   setProfile(
     seatIndex: number,
@@ -213,19 +217,10 @@ export class Room {
     if (!seat || seat.kind !== "human") return "no such player seat";
     let error: string | null = null;
     let changed = false;
-    if (profile.name !== undefined) {
-      const cleaned = cleanName(profile.name);
-      if (cleaned.length > MAX_NAME_CHARS) {
-        error = `name must be at most ${MAX_NAME_CHARS} characters`;
-      } else if (cleaned.length > 0 && cleaned !== seat.name) {
-        seat.name = cleaned;
-        changed = true;
-      }
-      // Empty/whitespace after cleaning: keep the previous name.
-    }
+    // profile.name is deliberately not read: names are entry-only.
     if (profile.avatar !== undefined) {
       if (profile.avatar !== null && !isValidAvatar(profile.avatar)) {
-        error = error ?? "avatar must be a small image data URL";
+        error = "avatar must be a small image data URL";
       } else if (profile.avatar !== seat.avatar) {
         seat.avatar = profile.avatar as string | null;
         changed = true;

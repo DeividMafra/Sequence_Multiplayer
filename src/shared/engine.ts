@@ -498,6 +498,7 @@ export function buildPlayerView(state: GameState, seat: number): PlayerView {
     handCounts: state.hands.map((h) => h.length),
     drawCount: state.drawPile.length,
     current: state.current,
+    turnNumber: state.turnNumber,
     phase: state.phase,
     winner: state.winner,
     sequences: state.sequences,
