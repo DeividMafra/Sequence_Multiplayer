@@ -340,6 +340,42 @@ async function main() {
     "hand tags step down a size on small phones (still legible in the narrower columns)",
   );
 
+  // v6 static checks: the viewer board fills its table and the
+  // table fills the screen. The board is sized by its grid cell
+  // (height fills the cell, width follows via aspect-ratio) with
+  // none of the old fixed caps left anywhere in the stylesheet;
+  // the felt padding is a slim vmin rim; the table carries no
+  // width cap; the viewer screen is the full viewport; and the
+  // move log scrolls internally instead of shrinking the table.
+  const boardRules = [...cssText.matchAll(/#viewer-board\s*\{[^}]*\}/g)].map((m) => m[0]);
+  check(
+    boardRules.some((r) => r.includes("aspect-ratio") && /height:\s*100%/.test(r)),
+    "viewer board is sized by its grid cell (height-driven, aspect-ratio proportions)",
+  );
+  check(
+    boardRules.every((r) => !/58vh|64vh|560px|680px/.test(r)),
+    "the old fixed viewer board caps (58vh/560px, 64vh/680px) are gone",
+  );
+  const tableRule = cssText.match(/#table-wrap\s*\{[^}]*\}/)?.[0] ?? "";
+  const feltPad = tableRule.match(/padding:\s*([\d.]+)vmin/)?.[1];
+  check(
+    feltPad !== undefined && Number(feltPad) >= 1.5 && Number(feltPad) <= 2.5,
+    `the felt rim is a slim ${feltPad}vmin band (was a fixed 24px padding)`,
+  );
+  check(
+    /width:\s*100%/.test(tableRule) && !cssText.includes("1020px") && !cssText.includes("1240px"),
+    "the viewer table stretches to the screen (full width, no cap left)",
+  );
+  check(
+    /\.screen\.tv\s*\{[^}]*max-width:\s*none/.test(cssText) &&
+      /\.screen\.tv\s*\{[^}]*height:\s*100dvh/.test(cssText),
+    "the viewer screen is the full viewport (no centred column, no blue room)",
+  );
+  check(
+    /#viewer-log\s*\{[^}]*overflow-y:\s*auto/.test(cssText),
+    "the viewer move log scrolls internally instead of pushing the table smaller",
+  );
+
   // v4 turn-alert STATE MACHINE, driven in Node with fake hooks and
   // a fake clock (the module is DOM-free by design): fires once per
   // turn, flashes the title only while hidden, reminds once at ~25 s,
