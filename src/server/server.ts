@@ -10,6 +10,14 @@ const PORT = Number(process.env.PORT || 3000);
 const manager = new RoomManager();
 
 const app = express();
+const server = http.createServer(app);
+const {mountIdentity} = require("../../../identity/host.cjs");
+const protectedMode = process.env.BSC_IDENTITY_APP_SSO === "true";
+const wss = protectedMode
+  ? new WebSocketServer({ noServer: true })
+  : new WebSocketServer({ server, path: "/ws" });
+const identityReady: Promise<void> = mountIdentity(app, server, protectedMode ? wss : undefined);
+
 app.use(express.json());
 
 const publicDir = path.join(__dirname, "../../public");
@@ -91,8 +99,6 @@ app.post("/api/rooms/join", (req, res) => {
   res.json({ pin, token: claim.token, seat: claim.seat });
 });
 
-const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: "/ws" });
 
 function sendView(room: Room, ws: WebSocket, seat: number): void {
   if (ws.readyState !== WebSocket.OPEN) return;
@@ -179,6 +185,9 @@ wss.on("connection", (ws, req) => {
 
 setInterval(() => manager.sweep(), 60 * 1000).unref();
 
-server.listen(PORT, () => {
+void identityReady.then(() => server.listen(PORT, () => {
   console.log(`sequence-game listening on http://localhost:${PORT}`);
+})).catch(() => {
+  console.error("Unable to initialize the application identity gate");
+  process.exitCode = 1;
 });
